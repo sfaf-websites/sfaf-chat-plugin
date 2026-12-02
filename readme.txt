@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.35.0
+Stable tag: 1.36.0
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,21 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.36.0 =
+* Form first: when the contact button shows, it is the way to reach us, and the reply no
+  longer also gives info@sfaf.org or 415-487-3000, unless the visitor asked for an email
+  address or a phone number. A service's own number (Strut's), the press and donor
+  contacts and the crisis reply are unchanged. Without the contact form, the reply gives
+  info@sfaf.org and 415-487-3000 as before. The prompt asks for this, and the chat takes
+  the two out of a reply beside the button if the model gives them anyway.
+* "How do I contact you?" gets the button and the one optional question, nothing else.
+  Individual staff, unanswered questions and declines point to the button too when the
+  form is set up.
+* A complaint or grievance gets the Grievance Form alone: no contact button, no email, no
+  phone. Without the Grievance Form in the index, info@sfaf.org and 415-487-3000. A
+  general bad experience keeps the acknowledgment, the facts and the button, with a
+  service's number but not the general email or main line.
 
 = 1.35.0 =
 * The Contact Us page is linked only when a visitor asks for that page itself. Otherwise

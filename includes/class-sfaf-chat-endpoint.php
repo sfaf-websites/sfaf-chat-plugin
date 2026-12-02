@@ -151,6 +151,30 @@ class SFAF_Chat_Endpoint {
     const INFO_EMAIL        = 'info@sfaf.org';
 
     /*
+     * FORM FIRST (1.36.0). When the contact button shows, it is the one way to reach
+     * us: the general email and the Main Office number come out of the reply, unless
+     * the visitor's message asked for an email address or a phone number. When the
+     * Grievance Form is the link, it is the only way: no button, no general email or
+     * main line, and no "send us a message". The prompt asks for all of this; this is
+     * the backstop. Other contacts stay (a service's phone, the press and donor lines).
+     * Never on a pin: pins are verbatim. The parse-error fallback has no button, so it
+     * keeps both.
+     */
+    const GENERAL_CONTACT = '/info@sfaf\.org|(?:\(415\)\s*|\b415[\s.\-])487[\s.\-]3000\b/i';
+    const ASKS_FOR_DETAIL = '/\b(?:e-?mails?|phone|telephone|numbers?|call|correo|tel[eé]fono|n[uú]mero|llamar\w*)\b/iu';
+    const FORM_MESSAGE    = '/\b(?:send|leave)\w*\s+(?:\w+\s+){0,4}message\b|\benv[ií]a\w*\s+(?:\w+\s+){0,4}mensaje\b/iu';
+    const MIN_LEFT_WORDS  = 4;   // a trimmed sentence shorter than this is dropped whole
+    // REVIEW:spanish for the es lines.
+    const FORM_ONLY_TEXT      = array(
+        'en' => 'You can send our team a message with the button below.',
+        'es' => 'Puedes enviarle un mensaje a nuestro equipo con el botón de abajo.',
+    );
+    const GRIEVANCE_ONLY_TEXT = array(
+        'en' => 'You can file a formal grievance with our Grievance Form.',
+        'es' => 'Puedes presentar una queja formal con nuestro formulario de quejas.',
+    );
+
+    /*
      * JOBS (1.19.0). Our Careers page loads its openings from Greenhouse with a script,
      * so the page as indexed has none. A Greenhouse board page for SFAF (added by hand
      * on the Indexing screen) has them. It is folded into the Careers page before the
@@ -1157,6 +1181,26 @@ class SFAF_Chat_Endpoint {
             }
         }
 
+        // "Contact our team": set up, and by OFFER_RULE; routed to the model's team.
+        // Judged on the model's own text, before FORM FIRST trims it.
+        $contact = SFAF_Chat_Contact::offer( $topic, $flag, $page, $answer, $wants_person, $fully_answered, $contact_team, $warm_lead );
+
+        // FORM FIRST (1.36.0): the Grievance Form alone, or the button without the
+        // general email and main line. Before the log, so it records what was shown.
+        $grievance_linked = null !== $link_id && isset( $record_map[ $link_id ] )
+            && self::is_sfaf_path( (string) ( $record_map[ $link_id ]['url'] ?? '' ), self::TOPIC_PAGES['grievance']['path'] );
+        if ( $grievance_linked ) {
+            $contact = null;
+        }
+        if ( null === $pin_id && ( $grievance_linked || null !== $contact ) && ! preg_match( self::ASKS_FOR_DETAIL, $question ) ) {
+            $es      = self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en';
+            $trimmed = self::without_clauses( $answer, $grievance_linked ? array( self::GENERAL_CONTACT, self::FORM_MESSAGE ) : array( self::GENERAL_CONTACT ) );
+            if ( '' === $trimmed ) {
+                $trimmed = $grievance_linked ? self::GRIEVANCE_ONLY_TEXT[ $es ] : self::FORM_ONLY_TEXT[ $es ];
+            }
+            $answer = $trimmed;
+        }
+
         $log_id = SFAF_Chat_Log::write( array(
             'question' => $question,
             'answer'   => $answer,
@@ -1181,9 +1225,6 @@ class SFAF_Chat_Endpoint {
             ! in_array( $report_team . '|' . $report_sub, $seen_cats, true ),
             $log_id
         );
-
-        // "Contact our team": set up, and by OFFER_RULE; routed to the model's team.
-        $contact = SFAF_Chat_Contact::offer( $topic, $flag, $page, $answer, $wants_person, $fully_answered, $contact_team, $warm_lead );
 
         return new WP_REST_Response( array(
             'ok'       => true,
@@ -1307,8 +1348,11 @@ class SFAF_Chat_Endpoint {
             . "to true and say they can send a message to the team here in the chat, using the button below. "
             . "If the knowledge gives a phone number for that team or service, give it too, as the quickest "
             . "way to reach them; they can choose.\n"
-            . "- Never link our Contact Us page beside the button: the email and phone go in your reply (see "
-            . "\"Reaching us\").\n"
+            . "- Never link our Contact Us page beside the button.\n"
+            . "- Form first: beside the button, never our general email (info@sfaf.org) or our main office "
+            . "number (415-487-3000), unless they asked for an email address or a phone number. A service's "
+            . "own number, and the press and donor contacts, may stay (see \"Reaching us\").\n"
+            . "- Never beside our Grievance Form: a complaint or grievance gets the form alone.\n"
             . "- Don't offer it on an ordinary question you fully answered, and don't set \"wants_person\" "
             . "just because your answer mentions a phone number.\n"
             . "- Never in a crisis reply: that offers 988 and 911 only (see \"Crisis\").\n"
@@ -1376,6 +1420,85 @@ class SFAF_Chat_Endpoint {
     }
 
     /** Is this address www.sfaf.org (or sfaf.org) at exactly this path? */
+    /**
+     * FORM FIRST (1.36.0): the reply without what any of $res matches, sentence by
+     * sentence. A sentence that leads with it, or is left with fewer than
+     * MIN_LEFT_WORDS words, goes whole; otherwise only the clause ("..., email us at
+     * info@sfaf.org, or call 415-487-3000.") goes, and an "or" before it moves to the
+     * clause that is now last. Lines (bullets) and paragraphs keep their breaks. ''
+     * when nothing is left.
+     */
+    public static function without_clauses( $answer, array $res ) {
+        $hits = function ( $text ) use ( $res ) {
+            foreach ( $res as $re ) {
+                if ( preg_match( $re, (string) $text ) ) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        if ( ! $hits( $answer ) ) {
+            return $answer;
+        }
+        // "our Main Office, 415-487-3000" is one clause; "(415-487-3000)" goes on its own.
+        $text  = preg_replace( '/\s*\((?:info@sfaf\.org|(?:\(415\)\s*|415[\s.\-])487[\s.\-]3000)\)/i', '', (string) $answer );
+        $text  = preg_replace( '/,\s+(?=info@sfaf\.org|\(415\)|415[\s.\-]487[\s.\-]3000)/i', ' ', $text );
+        $lines = array();
+        foreach ( explode( "\n", $text ) as $line ) {
+            if ( ! $hits( $line ) ) {
+                $lines[] = $line;
+                continue;
+            }
+            $kept = array();
+            foreach ( preg_split( '/(?<=[.!?])\s+/u', trim( $line ) ) as $sentence ) {
+                $s = $hits( $sentence ) ? self::without_clause( $sentence, $hits ) : $sentence;
+                if ( '' !== $s ) {
+                    $kept[] = $s;
+                }
+            }
+            if ( array() !== $kept ) {
+                $lines[] = implode( ' ', $kept );
+            }
+        }
+        $out = preg_replace( "/\n{3,}/", "\n\n", implode( "\n", $lines ) );
+        return trim( $out );
+    }
+
+    /** One sentence for without_clauses(): its clauses split on commas, "or" and "and". */
+    private static function without_clause( $sentence, $hits ) {
+        $sentence = rtrim( $sentence );
+        $end      = preg_match( '/[.!?]$/u', $sentence ) ? substr( $sentence, -1 ) : '';
+        $body     = '' === $end ? $sentence : substr( $sentence, 0, -1 );
+        $parts    = preg_split( '/(,\s+(?:or|and|o|y)\s+|\s+(?:or|and|o|y)\s+|,\s+|;\s+)/iu', $body, -1, PREG_SPLIT_DELIM_CAPTURE );
+        if ( $hits( $parts[0] ) ) {
+            return '';   // it leads with the contact: no sentence is left worth keeping
+        }
+        $kept     = array( array( '', $parts[0] ) );
+        $conj_cut = null;
+        for ( $i = 1; $i + 1 < count( $parts ); $i += 2 ) {
+            if ( $hits( $parts[ $i + 1 ] ) ) {
+                if ( preg_match( '/\b(?:or|and|o|y)\b/iu', $parts[ $i ] ) ) {
+                    $conj_cut = $parts[ $i ];
+                }
+                continue;
+            }
+            $kept[] = array( $parts[ $i ], $parts[ $i + 1 ] );
+        }
+        $last = count( $kept ) - 1;
+        if ( null !== $conj_cut && $last > 0 && ! preg_match( '/\b(?:or|and|o|y)\b/iu', $kept[ $last ][0] ) ) {
+            $kept[ $last ][0] = $conj_cut;
+        }
+        $out = '';
+        foreach ( $kept as $k ) {
+            $out .= $k[0] . $k[1];
+        }
+        $out = rtrim( $out, " ,;:" );
+        if ( preg_match_all( '/[\p{L}\p{N}]+/u', $out ) < self::MIN_LEFT_WORDS ) {
+            return '';
+        }
+        return $out . ( '' === $end ? '.' : $end );
+    }
+
     private static function is_sfaf_path( $url, $path ) {
         $parts = wp_parse_url( $url );
         $host  = strtolower( (string) ( $parts['host'] ?? '' ) );
