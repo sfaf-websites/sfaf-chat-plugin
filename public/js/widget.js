@@ -346,7 +346,7 @@
     '#sfaf-chat a.sfaf-tel{white-space:nowrap;}',
     // A long address must wrap inside the bubble, never push it wider (1.20.0).
     '#sfaf-chat a.sfaf-url,#sfaf-chat a.sfaf-mail{white-space:normal;overflow-wrap:anywhere;}',
-    '#sfaf-chat .sfaf-msg a.sfaf-appt-link{margin:6px 0 2px;white-space:nowrap;}',
+    '#sfaf-chat .sfaf-msg .sfaf-appt-link{margin:6px 0 2px;white-space:nowrap;}',
 
     /*
      * Every action button in the conversation (link, Donate, booking, card, contact,
@@ -820,7 +820,7 @@
 
   // The insights report (1.23.0): which links in the chat were used. Counts only.
   messages.addEventListener('click', function (e) {
-    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    var a = e.target && e.target.closest ? e.target.closest('a[href], button.sfaf-appt-link') : null;
     if (!a || !messages.contains(a)) return;
     var type = actionFor(a);
     if (!type) return;
@@ -976,8 +976,11 @@
         }
       } else if (m[3]) {
         link = telLink(found);
-      } else if (m[4] && (SHORT_BEFORE_RE.test(s.slice(Math.max(0, m.index - 40), m.index)) ||
+      } else if (m[4] && !shortLinked[found] && (SHORT_BEFORE_RE.test(s.slice(Math.max(0, m.index - 40), m.index)) ||
           SHORT_AFTER_RE.test(s.slice(m.index + found.length)))) {
+        // 988 and 911 once each per reply (1.37.0): "call or text 988, the 988
+        // Suicide & Crisis Lifeline" linked the number twice in one sentence.
+        shortLinked[found] = true;
         link = telLink(found);
       }
       if (!link) continue;
@@ -1016,16 +1019,22 @@
     document.head.appendChild(l);
   }
 
+  // A button, not a link (1.37.0): a link to "#sfaf-appointments" showed the host
+  // page's own address (a test page's, once) on hover, long press and copy, and
+  // could jump the page where the chooser was missing. A button has no address.
   function apptLink(label) {
-    var a = el('a', 'sfaf-appt-link');
-    markFlow(a, label);
-    a.href = '#sfaf-appointments';
-    a.addEventListener('click', function (e) {
-      // Without the chooser on the page, stay put rather than jump to a hash.
-      if (!window.SFAFAppointments) e.preventDefault();
+    var b = el('button', 'sfaf-appt-link');
+    b.type = 'button';
+    b.setAttribute('data-sfaf-appt', '');
+    markFlow(b, label);
+    b.addEventListener('click', function (e) {
+      e.preventDefault();
+      // Opened here, once: the chooser's own document listener would open it again.
+      e.stopPropagation();
+      if (window.SFAFAppointments) window.SFAFAppointments.open();
     });
     apptFonts();
-    return a;
+    return b;
   }
 
   // Text with booking links, emails, our web addresses and phone numbers as links
@@ -1052,7 +1061,9 @@
   // list, "1. " a numbered one; other lines stay text, a blank line between paragraphs.
   // So a list the model writes reads as a list, never as raw asterisks.
   var LIST_RE = /^\s*(?:([-*•])|(\d{1,2})[.)])\s+(.*)$/;
+  var shortLinked = {};
   function fillText(node, text) {
+    shortLinked = {};
     var lines = String(text).replace(/\r\n?/g, '\n').split('\n');
     var para = [];
     var list = null;

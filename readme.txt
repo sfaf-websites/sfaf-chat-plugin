@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.36.0
+Stable tag: 1.37.0
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,27 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.0 =
+* Events: questions about a place (at Strut, at the 6th Street Center, at our Main
+  Office, online) or a time (today, tomorrow, this or next week, a day of the week, a
+  date such as "December 12") list the calendar's events there and then. Most events
+  carry no venue label, so the place is read from the address too (470 Castro is Strut).
+* Events: a reply never shows "Here's what's coming up" with nothing under it. When the
+  model names no events, the chat shows the ones it matched; with none, it says so
+  plainly and links the events calendar. The button under a list is the topic page, the
+  program's page when every event is that program's, or the calendar, never another page.
+* The booking link is a button that opens the appointment chooser. It has no address,
+  so a page's own address (a test page's, at the meeting) can no longer show.
+* Donating things (medications, clothing, supplies) no longer gets the Donate button,
+  which is for money. Ways to Give is linked instead.
+* Syringes: "do you accept clean syringes?" is answered from our services for people who
+  use drugs; syringe, needle, sharps and disposal now find each other.
+* Leadership: a role is answered from Our Leadership when the page lists it; when it
+  doesn't, the reply says so and names the closest role exactly as titled.
+* "The button below" is said only when a button shows; otherwise that sentence goes and
+  the main line is given.
+* Crisis replies open with a short, warm line, say 988 once, and the chat links 988 once.
 
 = 1.36.0 =
 * Form first: when the contact button shows, it is the way to reach us, and the reply no

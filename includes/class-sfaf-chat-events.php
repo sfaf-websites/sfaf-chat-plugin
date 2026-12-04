@@ -103,20 +103,77 @@ class SFAF_Chat_Events {
      *               the endpoint can find a page about the topic as a whole (1.32.0)
      */
     public static function for_question( $question, array $user_turns = array() ) {
-        $none = array( 'events' => array(), 'candidates' => array(), 'calendar' => null, 'note' => '', 'organizers' => array() );
+        $none = array( 'events' => array(), 'candidates' => array(), 'calendar' => null, 'note' => '', 'organizers' => array(), 'eventish' => false );
         if ( ! self::available() ) {
             return $none;
         }
+        $out = self::find( $question, $user_turns );
+        // Whether the message asks about events in its own words (1.37.0), so the
+        // endpoint can hold the reply to what was shown: never a list intro with
+        // nothing under it. A follow-up that names no event word ("what time does it
+        // start?") is not.
+        $out['eventish'] = isset( $out['eventish'] )
+            ? (bool) $out['eventish']
+            : self::is_eventish( SFAF_Chat_Core::tokenize( $question ) );
+        return $out;
+    }
 
-        $tokens  = array_values( array_unique( SFAF_Chat_Core::tokenize( $question ) ) );
+    private static function find( $question, array $user_turns ) {
+        $none = array( 'events' => array(), 'candidates' => array(), 'calendar' => null, 'note' => '', 'organizers' => array(), 'eventish' => false );
+
+        $tokens   = array_values( array_unique( SFAF_Chat_Core::tokenize( $question ) ) );
         $eventish = self::is_eventish( $tokens );
-        $window   = self::window( $tokens );
+        $window   = self::window( $tokens, $question );
+        if ( null !== $window && ! empty( $window['used'] ) ) {
+            // A named date's words ("Friday", "December", "12") are never a topic.
+            $tokens = array_values( array_diff( $tokens, $window['used'] ) );
+        }
 
         $all = self::upcoming();
         if ( array() === $all ) {
             return $eventish
-                ? array( 'events' => array(), 'candidates' => array(), 'calendar' => self::calendar_record(), 'note' => 'There are no upcoming events on the calendar right now.' )
+                ? array( 'events' => array(), 'candidates' => array(), 'calendar' => self::calendar_record(), 'note' => 'There are no upcoming events on the calendar right now. Say so plainly, and point to the events calendar.', 'eventish' => true )
                 : $none;
+        }
+
+        /*
+         * A PLACE (1.37.0): "events at Strut", "anything online", "at the 6th Street
+         * Center". Only on a message about events. The place's own words leave the
+         * topic, and only events held there are considered. Most live events carry no
+         * venue label, so the place is read from the location text, the labels and the
+         * title, by address as well as by name ("470 Castro" is Strut).
+         */
+        $place = $eventish ? self::place( $question ) : null;
+        $scan  = $all;   // what the calendar returned, for "did the scan cover the window?"
+        if ( null !== $place ) {
+            $tokens = array_values( array_diff( $tokens, self::PLACES[ $place ]['words'] ) );
+            $all    = array_values( array_filter( $all, function ( $e ) use ( $place ) {
+                return self::at_place( $e, $place );
+            } ) );
+            $where_label = self::PLACES[ $place ]['label'];
+            if ( array() === $all ) {
+                return array(
+                    'events'     => array(),
+                    'candidates' => array(),
+                    'calendar'   => self::calendar_record(),
+                    'note'       => 'There are no upcoming events ' . $where_label . ' on the calendar' . ( null !== $window ? ' for ' . $window['label'] : '' ) . '. Say so plainly, and point to the events calendar.',
+                    'eventish'   => true,
+                );
+            }
+            if ( null !== $window ) {
+                $in = array_values( array_filter( $all, function ( $e ) use ( $window ) {
+                    return $e['date'] >= $window['from'] && $e['date'] <= $window['to'];
+                } ) );
+                if ( array() === $in ) {
+                    return array(
+                        'events'     => array(),
+                        'candidates' => array(),
+                        'calendar'   => self::calendar_record(),
+                        'note'       => 'There are no events ' . $where_label . ' on the calendar for ' . $window['label'] . '. Say so plainly, and point to the events calendar for other dates.',
+                        'eventish'   => true,
+                    );
+                }
+            }
         }
 
         $match = self::match( $all, $tokens );
@@ -177,7 +234,8 @@ class SFAF_Chat_Events {
                     . ( $total > count( $records )
                         ? 'There are ' . $total . ' matching upcoming events and only the first ' . count( $records ) . ' are listed: list these, then say there are more and point to the events calendar for the rest. '
                         : 'These are ALL the matching upcoming events. ' )
-                    . 'A repeating event is listed once, at its next date, with the dates after it. ' . self::ORDER_NOTE,
+                    . 'A repeating event is listed once, at its next date, with the dates after it. ' . self::ORDER_NOTE
+                    . ( null !== $place ? ' Only events ' . self::PLACES[ $place ]['label'] . ' are listed.' : '' ),
                 'organizers' => self::organizers( $picked, $match ),
                 'topics'     => (array) ( $match['hit_names'] ?? array() ),
             );
@@ -190,8 +248,8 @@ class SFAF_Chat_Events {
             } ) );
             $window_note = ' The visitor asked about ' . $window['label'] . ', so only events in that window are listed.';
             if ( array() === $picked ) {
-                $last    = end( $all );
-                $covered = count( $all ) < self::MAX_SCAN || $last['date'] >= $window['to'];
+                $last    = end( $scan );
+                $covered = count( $scan ) < self::MAX_SCAN || $last['date'] >= $window['to'];
                 return array(
                     'events'     => array(),
                     'candidates' => array(),
@@ -203,12 +261,19 @@ class SFAF_Chat_Events {
             }
         }
 
-        $records = ( ! $general && null !== $window )
+        // A window or a place names what to list, so each date in it is listed
+        // (1.37.0: "what's on tomorrow?" listed one per series before).
+        $records = null !== $window
             ? self::to_occurrences( $picked, self::WINDOW_SENT )
-            : self::to_records( $picked, $general ? self::GENERAL_SENT : self::MAX_SENT, $all );
+            : self::to_records( $picked, ( $general && null === $place ) ? self::GENERAL_SENT : self::MAX_SENT, $all );
+        $more = null !== $window ? count( $picked ) > count( $records ) : self::distinct( $picked ) > count( $records );
 
+        $place_note = null !== $place ? ' Only events ' . self::PLACES[ $place ]['label'] . ' are listed.' : '';
         $note = $general
-            ? 'Not matched to a topic: these are simply the next events on the calendar.'
+            ? 'Not matched to a topic: these are simply the next events on the calendar' . ( null !== $window ? ' for ' . $window['label'] : '' ) . '. Show them all.'
+                . ( $more && ( null !== $window || null !== $place )
+                    ? ' There are more than these: say so and point to the events calendar for the rest.'
+                    : '' )
             : 'Matched to the question by ' . $match['why'] . '. ' . self::ORDER_NOTE
                 . ( count( $picked ) > self::WINDOW_SENT
                     ? ' There are ' . count( $picked ) . ' matching dates and only the first ' . self::WINDOW_SENT . ' are listed: list these, then say there are more and point to the events calendar for the rest.'
@@ -218,8 +283,12 @@ class SFAF_Chat_Events {
             'events'     => $records,
             'candidates' => array(),
             'calendar'   => self::calendar_record(),
-            'note'       => $note . $window_note,
-            'organizers' => $general ? array() : self::organizers( $picked, $match ),
+            'note'       => $note . $window_note . $place_note,
+            'organizers' => $general
+                ? ( null !== $place && isset( self::PLACES[ $place ]['program'] )
+                    ? array_values( array_unique( array_merge( array( self::PLACES[ $place ]['program'] ), self::organizers( $picked, array() ) ) ) )
+                    : array() )
+                : self::organizers( $picked, $match ),
             'topics'     => $general ? array() : (array) ( $match['hit_names'] ?? array() ),
         );
     }
@@ -412,6 +481,7 @@ class SFAF_Chat_Events {
                 'title'  => self::plain( get_the_title( $id ) ),
                 'text'   => self::description( $id ),
                 'where'  => self::location( $id ),   // matched too (1.30.0)
+                'online' => self::is_online( $id ),  // for "online events" (1.37.0)
                 'series' => $series,
                 'terms'  => $terms,
             );
@@ -614,22 +684,30 @@ class SFAF_Chat_Events {
      *
      * @return array{from:string,to:string,label:string}|null
      */
-    private static function window( array $tokens ) {
+    private static function window( array $tokens, $question = '' ) {
         $has = array_flip( $tokens );
         $tz  = wp_timezone();
         $now = new DateTimeImmutable( 'now', $tz );
         $d   = function ( DateTimeImmutable $x ) {
             return $x->format( 'Y-m-d' );
         };
-        $span = function ( DateTimeImmutable $from, DateTimeImmutable $to, $label ) use ( $d ) {
-            return array( 'from' => $d( $from ), 'to' => $d( $to ), 'label' => $label );
+        $span = function ( DateTimeImmutable $from, DateTimeImmutable $to, $label, array $used = array() ) use ( $d ) {
+            return array( 'from' => $d( $from ), 'to' => $d( $to ), 'label' => $label, 'used' => $used );
         };
         $next = isset( $has['next'] ) || isset( $has['próxima'] ) || isset( $has['proxima'] ) || isset( $has['próximo'] ) || isset( $has['proximo'] );
+
+        // A named date (1.37.0): "December 12", "Dec. 12th", "12 de diciembre", "12/12".
+        $named = self::named_date( (string) $question, $now );
+        if ( null !== $named ) {
+            return $span( $named['date'], $named['date'], $named['date']->format( 'l, F j' ), $named['used'] );
+        }
 
         if ( isset( $has['today'] ) || isset( $has['tonight'] ) || isset( $has['hoy'] ) ) {
             return $span( $now, $now, 'today' );
         }
-        if ( isset( $has['tomorrow'] ) ) {
+        // "mañana" is tomorrow, unless it is "la mañana" / "por la mañana" (the morning).
+        if ( isset( $has['tomorrow'] ) || ( ( isset( $has['mañana'] ) || isset( $has['manana'] ) )
+            && ! preg_match( '/\b(la|esta|cada)\s+ma[nñ]ana\b/iu', (string) $question ) ) ) {
             $t = $now->modify( '+1 day' );
             return $span( $t, $t, 'tomorrow' );
         }
@@ -655,7 +733,158 @@ class SFAF_Chat_Events {
             }
             return $span( $now, $now->modify( 'last day of this month' ), 'this month' );
         }
+        // A day of the week (1.37.0): "on Friday", "this Saturday", "el viernes". The
+        // coming one, today included; "next Friday" is ambiguous and taken the same way.
+        foreach ( self::WEEKDAYS as $n => $names ) {
+            foreach ( $names as $w ) {
+                if ( isset( $has[ $w ] ) ) {
+                    $dow = (int) $now->format( 'N' );
+                    $day = $dow === $n ? $now : $now->modify( 'next ' . self::WEEKDAYS[ $n ][0] );
+                    return $span( $day, $day, $day->format( 'l, F j' ), $names );
+                }
+            }
+        }
         return null;
+    }
+
+    // Day names as tokenize() leaves them (it folds a trailing s on longer words, so
+    // "lunes" arrives as "lune"), 1 = Monday. The English name is first.
+    const WEEKDAYS = array(
+        1 => array( 'monday', 'lunes', 'lune' ),
+        2 => array( 'tuesday', 'martes', 'marte' ),
+        3 => array( 'wednesday', 'miércoles', 'miércole', 'miercoles', 'miercole' ),
+        4 => array( 'thursday', 'jueves', 'jueve' ),
+        5 => array( 'friday', 'viernes', 'vierne' ),
+        6 => array( 'saturday', 'sábado', 'sabado' ),
+        7 => array( 'sunday', 'domingo' ),
+    );
+
+    const MONTHS = array(
+        1 => array( 'january', 'jan', 'enero' ), 2 => array( 'february', 'feb', 'febrero' ),
+        3 => array( 'march', 'mar', 'marzo' ), 4 => array( 'april', 'apr', 'abril' ),
+        5 => array( 'may', 'mayo' ), 6 => array( 'june', 'jun', 'junio' ),
+        7 => array( 'july', 'jul', 'julio' ), 8 => array( 'august', 'aug', 'agosto' ),
+        9 => array( 'september', 'sept', 'sep', 'septiembre', 'setiembre' ), 10 => array( 'october', 'oct', 'octubre' ),
+        11 => array( 'november', 'nov', 'noviembre' ), 12 => array( 'december', 'dec', 'diciembre' ),
+    );
+
+    /**
+     * A calendar date named in the message (1.37.0), the next one on or after today:
+     * "December 12", "Dec 12th", "the 12th of December", "12 de diciembre", "12/12".
+     * Returns the date and the tokens that named it, or null.
+     *
+     * @return array{date:DateTimeImmutable,used:string[]}|null
+     */
+    private static function named_date( $question, DateTimeImmutable $now ) {
+        $q = mb_strtolower( (string) $question );
+        $month_of = array();
+        foreach ( self::MONTHS as $n => $names ) {
+            foreach ( $names as $w ) {
+                $month_of[ $w ] = $n;
+            }
+        }
+        $alt   = implode( '|', array_map( function ( $w ) {
+            return preg_quote( $w, '/' );
+        }, array_keys( $month_of ) ) );
+        $month = null;
+        $day   = null;
+        if ( preg_match( '/\b(' . $alt . ')\.?\s+(\d{1,2})(?:st|nd|rd|th)?\b/u', $q, $m ) ) {
+            $month = $month_of[ $m[1] ];
+            $day   = (int) $m[2];
+        } elseif ( preg_match( '/\b(\d{1,2})(?:st|nd|rd|th)?\s+(?:of\s+|de\s+)?(' . $alt . ')\b/u', $q, $m ) ) {
+            $month = $month_of[ $m[2] ];
+            $day   = (int) $m[1];
+        } elseif ( preg_match( '#\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b#', $q, $m ) ) {
+            $month = (int) $m[1];
+            $day   = (int) $m[2];
+        }
+        if ( null === $month || $day < 1 || $day > 31 || $month < 1 || $month > 12 ) {
+            return null;
+        }
+        $year = (int) $now->format( 'Y' );
+        foreach ( array( $year, $year + 1 ) as $y ) {
+            if ( ! checkdate( $month, $day, $y ) ) {
+                continue;
+            }
+            $date = $now->setDate( $y, $month, $day );
+            if ( $date->format( 'Y-m-d' ) >= $now->format( 'Y-m-d' ) ) {
+                $used = array_merge( self::MONTHS[ $month ], array( (string) $day, sprintf( '%02d', $day ), $day . 'st', $day . 'nd', $day . 'rd', $day . 'th', (string) $month ) );
+                return array( 'date' => $date, 'used' => $used );
+            }
+        }
+        return null;
+    }
+
+    /*
+     * PLACES (1.37.0). Where an event is held, as a visitor names it. "ask" finds it in
+     * the message; "at" finds it in an event's location text, labels and title, by
+     * name or by address, since most live events carry no venue label. "words" are
+     * the tokens that leave the topic once the place is found. Online is the
+     * calendar's own flag (online or hybrid), never a word in the description.
+     */
+    const PLACES = array(
+        'strut'       => array(
+            'label' => 'at Strut',
+            'ask'   => '/\bstrut\b/iu',
+            'at'    => '/\bstrut\b|\b470\s+castro\b/iu',
+            'words' => array( 'strut' ),
+            // Also a program: its page is the PROGRAM PAGE for a list of events there.
+            'program' => 'Strut',
+        ),
+        'sixth'       => array(
+            'label' => 'at the 6th Street Center',
+            'ask'   => '/\b(?:6th|sixth)\s+(?:street|st\b)|\b117\s+6th\b|\bcalle\s+6\b/iu',
+            'at'    => '/\b(?:6th|sixth)\s+(?:street|st\b)|\b117\s+6th\b/iu',
+            'words' => array( '6th', 'sixth', 'street', 'center', 'centre', '117', 'calle' ),
+        ),
+        'main-office' => array(
+            'label' => 'at our Main Office',
+            'ask'   => '/\bmain\s+office\b|\b940\s+howard\b|\bheadquarters\b|\boficina\s+principal\b/iu',
+            'at'    => '/\bmain\s+office\b|\b940\s+howard\b/iu',
+            'words' => array( 'main', 'office', '940', 'howard', 'headquarter', 'oficina', 'principal' ),
+        ),
+        'online'      => array(
+            'label' => 'online',
+            'ask'   => '/\b(?:online|virtual(?:ly)?|zoom|remote(?:ly)?|en\s+l[ií]nea|virtuales)\b/iu',
+            'at'    => null,
+            'words' => array( 'online', 'virtual', 'virtually', 'zoom', 'remote', 'remotely', 'línea', 'linea', 'virtuale' ),
+        ),
+    );
+
+    /** The place the message names, or null. Strut is checked last: "Strut" is also a program. */
+    private static function place( $question ) {
+        foreach ( array( 'sixth', 'main-office', 'online', 'strut' ) as $key ) {
+            if ( preg_match( self::PLACES[ $key ]['ask'], (string) $question ) ) {
+                return $key;
+            }
+        }
+        return null;
+    }
+
+    /** Is this event held at the place? */
+    private static function at_place( array $e, $place ) {
+        if ( 'online' === $place ) {
+            return ! empty( $e['online'] );
+        }
+        $names = array();
+        foreach ( $e['terms'] as $list ) {
+            foreach ( $list as $name ) {
+                $names[] = $name;
+            }
+        }
+        $text = (string) ( $e['where'] ?? '' ) . ' | ' . implode( ' | ', $names ) . ' | ' . (string) $e['title'];
+        return (bool) preg_match( self::PLACES[ $place ]['at'], $text );
+    }
+
+    /** Online or hybrid, by the calendar's own answer when it has one. */
+    private static function is_online( $id ) {
+        if ( class_exists( 'SFAF_Online' ) && method_exists( 'SFAF_Online', 'is_online' ) ) {
+            if ( SFAF_Online::is_online( $id ) ) {
+                return true;
+            }
+            return method_exists( 'SFAF_Online', 'is_hybrid' ) && SFAF_Online::is_hybrid( $id );
+        }
+        return '1' === (string) get_post_meta( $id, '_uc_online', true );
     }
 
     /* ============================== RECORDS =============================== */

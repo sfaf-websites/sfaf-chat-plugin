@@ -100,8 +100,52 @@ class SFAF_Chat_Endpoint {
         'es' => 'Siento mucho que estés pasando por esto, y me alegra que nos hayas escrito. Llama o envía un mensaje de texto al 988, la Línea de Prevención del Suicidio y Crisis, a cualquier hora del día o de la noche. Si estás en peligro inmediato, llama al 911.',
     );
 
+    // A crisis reply opens with one warm line before 988 and 911 (1.37.0). Added when
+    // the model's reply starts with the numbers. REVIEW:spanish for es.
+    const CRISIS_OPENING = array(
+        'en' => "I'm really sorry you're going through this, and I'm glad you reached out.",
+        'es' => 'Siento mucho que estés pasando por esto, y me alegra que nos hayas escrito.',
+    );
+
     // Events shown under one answer (1.32.0): as many as a window lists, the most sent.
     const MAX_EVENTS_SHOWN = SFAF_Chat_Events::WINDOW_SENT;
+
+    /*
+     * NEVER A LIST INTRO WITH NOTHING UNDER IT (1.37.0). On a message about events, a
+     * reply that shows no event either says there are none (NO_EVENTS_RE) or gets the
+     * events the server matched; with none matched, NO_EVENTS_TEXT replaces it. The
+     * button is then the topic page, else the calendar. REVIEW:spanish for es.
+     */
+    const NO_EVENTS_RE   = '/\b(?:no|not any|aren\'t any|are not any|isn\'t anything|is not anything|nothing|don\'t see|do not see|don\'t have|do not have|couldn\'t find|could not find|can\'t find|cannot find)\b[^.!?\n]{0,50}\b(?:events?|scheduled|on (?:the|our) calendar|listed|coming up|happening)\b|\bno (?:hay|tenemos|veo|vemos|encontr\w+)\b[^.!?\n]{0,50}\beventos?\b|\bning[uú]n evento\b/iu';
+    const NO_EVENTS_TEXT = array(
+        'en' => "I don't see any events on our calendar that match. Our events calendar has everything coming up.",
+        'es' => 'No veo eventos en nuestro calendario que coincidan. Nuestro calendario de eventos tiene todo lo que viene.',
+    );
+
+    /*
+     * DONATING ITEMS IS NOT DONATING MONEY (1.37.0). "Can I donate my unused
+     * medications?" must not get the Donate button: it is for giving money. An item
+     * donation gets Ways to Give, which covers in-kind gifts, instead of the form.
+     */
+    const ITEM_WORDS        = '(?:unused\s+)?(?:medications?|meds|medicines?|medicinas?|medicamentos?|pills|prescriptions?|drugs|clothes|clothing|shoes|supplies|items|goods|food|furniture|condoms|syringes|needles|sharps|books|toiletries|hygiene|blankets|jackets|coats|electronics|computers?|laptops?|phones?|cars?|vehicles?|art|artwork|stuff|things|ropa|art[ií]culos|comida|suministros)';
+    const ITEM_DONATION_RE  = '/\b(?:donat\w*|give|giving|gift|drop(?:ping)?\s+off|bring|donar|dono|regalar)\b[^.?!\n]{0,40}\b' . self::ITEM_WORDS . '\b|\b' . self::ITEM_WORDS . '\b[^.?!\n]{0,40}\b(?:donat\w*|donar|donaci[oó]n)\b|\bin[\s-]kind\b|\ben especie\b/iu';
+    const MONEY_RE          = '/\b(?:money|cash|dollars?|credit card|debit|check|cheque|paypal|venmo|zelle|monthly gift|recurring gift|dinero|efectivo)\b|\$\s?\d/iu';
+    const WAYS_TO_GIVE_ID   = 'ways-to-give';
+
+    /*
+     * "THE BUTTON BELOW" ONLY WITH A BUTTON (1.37.0). A reply that points to a button
+     * the visitor won't see loses that sentence (clause by clause, as FORM FIRST cuts),
+     * and, when it was the way to reach us, gets the main line instead. With no
+     * button at all, any mention of one goes; with other buttons but not the contact
+     * one, only a mention about sending a message or reaching us. Never on a pin or a
+     * crisis reply. REVIEW:spanish for es.
+     */
+    const BUTTON_RE         = '/\bbuttons?\b|\bbot[oó]n(?:es)?\b/iu';
+    const CONTACT_BUTTON_RE = '/\b(?:messages?|contact\w*|reach|write|mensajes?|escrib\w*|equipo|team)\b[^.!?\n]{0,80}\b(?:buttons?|bot[oó]n)\b|\b(?:buttons?|bot[oó]n)\b[^.!?\n]{0,80}\b(?:messages?|contact\w*|reach|mensajes?|equipo|team)\b/iu';
+    const MAIN_LINE_TEXT    = array(
+        'en' => 'You can reach our team at 415-487-3000.',
+        'es' => 'Puedes comunicarte con nuestro equipo al 415-487-3000.',
+    );
 
     /*
      * PAGES FOR A KIND OF QUESTION (1.19.0). Leadership, board and job questions each
@@ -683,6 +727,7 @@ class SFAF_Chat_Endpoint {
 
         // Tier 3: live events from the calendar on this site, matched to the question.
         // A failure here costs the events, never the answer.
+        $live        = array();
         $events      = array();
         $candidates  = array();
         $calendar    = null;
@@ -1099,6 +1144,7 @@ class SFAF_Chat_Endpoint {
             if ( '' === trim( $answer ) || preg_match( self::CRISIS_OTHER_CONTACT, $answer ) ) {
                 $answer = self::CRISIS_FALLBACK[ self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' ];
             }
+            $answer = self::crisis_text( $answer, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' );
         }
 
         if ( $harm_reduction ) {
@@ -1114,19 +1160,47 @@ class SFAF_Chat_Endpoint {
          * one program the events are not all part of. Not on a declined reply or a pin.
          */
         $shown = array();
-        if ( null === $pin_id && $answered_in_scope && ! in_array( $flag, self::POST_DECLINE_FLAGS, true ) ) {
+        $pick  = function ( array $ids ) use ( $record_map ) {
+            $out = array();
+            foreach ( $ids as $eid ) {
+                if ( is_string( $eid ) && ! isset( $out[ $eid ] ) && 'event' === ( $record_map[ $eid ]['type'] ?? '' )
+                    && self::linkable( $record_map, $eid ) ) {
+                    $out[ $eid ] = $record_map[ $eid ];
+                }
+                if ( count( $out ) >= self::MAX_EVENTS_SHOWN ) {
+                    break;
+                }
+            }
+            return $out;
+        };
+        $showing_ok = null === $pin_id && $answered_in_scope && ! in_array( $flag, self::POST_DECLINE_FLAGS, true );
+        if ( $showing_ok ) {
             $ids = is_array( $parsed['event_ids'] ?? null ) ? $parsed['event_ids'] : array();
             if ( array() === $ids && null !== $link_id && 'event' === ( $record_map[ $link_id ]['type'] ?? '' ) ) {
                 $ids = array( $link_id );   // a reply that linked one event the old way
             }
-            foreach ( $ids as $eid ) {
-                if ( is_string( $eid ) && ! isset( $shown[ $eid ] ) && 'event' === ( $record_map[ $eid ]['type'] ?? '' )
-                    && self::linkable( $record_map, $eid ) ) {
-                    $shown[ $eid ] = $record_map[ $eid ];
+            $shown = $pick( $ids );
+        }
+
+        /*
+         * A MESSAGE ABOUT EVENTS (1.37.0): never an intro with no events under it. The
+         * model wrote no usable event ids and didn't say there are none: the events the
+         * server matched for this question are shown; with none matched, a plain "none"
+         * replaces the reply. Either way the button is the topic page, else the calendar.
+         */
+        $events_q = $showing_ok && ! empty( $live['eventish'] ) && in_array( $topic, array( 'events', 'other' ), true );
+        if ( $events_q && array() === $shown ) {
+            if ( ! preg_match( self::NO_EVENTS_RE, $answer ) ) {
+                $shown = $pick( array_column( $events, 'id' ) );
+                if ( array() === $shown ) {
+                    $answer = self::NO_EVENTS_TEXT[ self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' ];
                 }
-                if ( count( $shown ) >= self::MAX_EVENTS_SHOWN ) {
-                    break;
-                }
+            }
+            if ( array() === $shown ) {
+                $button  = null !== $topic_page ? $topic_page : $calendar;
+                $card    = null;
+                $link    = ( null !== $button && preg_match( '#^https://#i', (string) ( $button['url'] ?? '' ) ) ) ? self::link_for( $button ) : null;
+                $link_id = null !== $link ? $button['id'] : null;
             }
         }
         $lang       = self::looks_spanish( $answer ) ? 'es' : 'en';
@@ -1152,10 +1226,12 @@ class SFAF_Chat_Endpoint {
             }
             $aloud = implode( "\n", $lines );
 
+            // 1.37.0: the topic page, else the program page when every event shown is
+            // that program's, else the calendar. Never another page the model chose: a
+            // "next week" list once got The Stonewall Project's page.
             $button = $topic_page;
-            if ( null === $button && null !== $link_id && isset( $record_map[ $link_id ] )
-                && self::list_page_ok( $record_map[ $link_id ], $shown, $core, $index_pages ) ) {
-                $button = $record_map[ $link_id ];
+            if ( null === $button && null !== $program && self::all_of_program( $program, $shown, $core, $index_pages ) ) {
+                $button = $program;
             }
             if ( null === $button ) {
                 $button = $calendar;
@@ -1170,7 +1246,19 @@ class SFAF_Chat_Endpoint {
         // Donate button: a donation question, answered. It replaces a plain link to
         // the same page, so the visitor sees one way to give, not two.
         $donate = null;
-        if ( 'donate' === $topic && $answered_in_scope && null === $flag ) {
+        $items  = preg_match( self::ITEM_DONATION_RE, $question ) && ! preg_match( self::MONEY_RE, $question );
+        if ( $items && null === $pin_id && null !== $link_id && isset( $record_map[ $link_id ] )
+            && strtok( (string) ( $record_map[ $link_id ]['url'] ?? '' ), '?' ) === strtok( (string) ( $record_map['donate']['url'] ?? self::DONATE_FALLBACK ), '?' ) ) {
+            // The donation form is for money: an item donation gets Ways to Give.
+            $link_id = null;
+            $link    = null;
+            $card    = null;
+            if ( self::linkable( $record_map, self::WAYS_TO_GIVE_ID ) ) {
+                $link_id = self::WAYS_TO_GIVE_ID;
+                $link    = self::link_for( $record_map[ self::WAYS_TO_GIVE_ID ] );
+            }
+        }
+        if ( 'donate' === $topic && $answered_in_scope && null === $flag && ! $items ) {
             $donate_url = (string) ( $record_map['donate']['url'] ?? self::DONATE_FALLBACK );
             if ( ! preg_match( '#^https://#i', $donate_url ) ) {
                 $donate_url = self::DONATE_FALLBACK;
@@ -1199,6 +1287,11 @@ class SFAF_Chat_Endpoint {
                 $trimmed = $grievance_linked ? self::GRIEVANCE_ONLY_TEXT[ $es ] : self::FORM_ONLY_TEXT[ $es ];
             }
             $answer = $trimmed;
+        }
+
+        // "THE BUTTON BELOW" ONLY WITH A BUTTON (1.37.0).
+        if ( null === $pin_id && 'crisis' !== $flag && null === $contact ) {
+            $answer = self::without_missing_button( $answer, null !== $link || null !== $card || null !== $donate, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' );
         }
 
         $log_id = SFAF_Chat_Log::write( array(
@@ -1499,6 +1592,73 @@ class SFAF_Chat_Endpoint {
         return $out . ( '' === $end ? '.' : $end );
     }
 
+    /**
+     * The reply without a pointer to a button that isn't shown (1.37.0). $any: some
+     * other button is shown (a link, card or Donate), so only a mention about sending a
+     * message or reaching us goes. When what went was the way to reach us and no phone
+     * or email is left, the main line is added.
+     */
+    public static function without_missing_button( $answer, $any, $lang ) {
+        $re = $any ? self::CONTACT_BUTTON_RE : self::BUTTON_RE;
+        if ( ! preg_match( $re, (string) $answer ) ) {
+            return $answer;
+        }
+        $contactish = (bool) preg_match( self::CONTACT_BUTTON_RE, (string) $answer );
+        // "...: you can send us a message with the button below, or call 415-581-1600."
+        // keeps the call, and "You can send ... with the button below, email us at X, or
+        // call Y." keeps the email and the call: only the button's item goes.
+        $answer     = (string) preg_replace_callback(
+            '/(^|[.!?]\s+|[:,;]\s)(?:you can\s+|please\s+|puedes\s+)?(?:send|leave|use|tap|click|press|write|env[ií]a\w*|usa)\b[^.!?\n:;]{0,70}?\b(?:button|bot[oó]n)(?:\s+(?:below|above|here|de abajo))?\s*(?:,\s*(?:(?:or|o)\s+)?|\s+(?:or|o)\s+)(?=\S)/iu',
+            function ( $m ) use ( $lang ) {
+                $start = '' === $m[1] || preg_match( '/[.!?]\s+$/', $m[1] );
+                $lead  = 'es' === $lang ? 'puedes ' : 'you can ';
+                return $m[1] . ( $start ? ucfirst( $lead ) : $lead );
+            },
+            (string) $answer
+        );
+        $out        = self::without_clauses( $answer, array( $re ) );
+        if ( $contactish && ! preg_match( SFAF_Chat_Contact::DIRECT_CONTACT, $out ) ) {
+            $out = trim( $out . ( '' === $out ? '' : ' ' ) . self::MAIN_LINE_TEXT[ $lang ] );
+        }
+        return '' === $out ? self::MAIN_LINE_TEXT[ $lang ] : $out;
+    }
+
+    /**
+     * A crisis reply as it goes out (1.37.0): one warm line first when the model's reply
+     * opens with the numbers, and 988 written once ("call or text 988, the Suicide &
+     * Crisis Lifeline", not "...988, the 988 Suicide & Crisis Lifeline").
+     */
+    public static function crisis_text( $answer, $lang ) {
+        $answer = trim( (string) $answer );
+        if ( substr_count( $answer, '988' ) > 1 ) {
+            $first  = strpos( $answer, '988' ) + 3;
+            $answer = substr( $answer, 0, $first ) . preg_replace( '/\b988\s+(?=(?:Suicide|Lifeline|L[ií]nea))/iu', '', substr( $answer, $first ) );
+        }
+        $first_sentence = preg_split( '/(?<=[.!?])\s+/u', $answer, 2 )[0];
+        if ( preg_match( '/\b(?:988|911)\b/', $first_sentence ) ) {
+            $answer = self::CRISIS_OPENING[ $lang ] . ' ' . $answer;
+        }
+        return $answer;
+    }
+
+    /** Is every one of these events run by the program whose page this is? */
+    private static function all_of_program( array $program, array $shown, array $core, array $pages ) {
+        foreach ( $shown as $e ) {
+            $ok = false;
+            foreach ( (array) ( $e['organizers'] ?? array() ) as $o ) {
+                $pp = self::program_page( array( (string) $o ), $core, $pages );
+                if ( null !== $pp && ( $pp['id'] ?? '' ) === ( $program['id'] ?? '' ) ) {
+                    $ok = true;
+                    break;
+                }
+            }
+            if ( ! $ok ) {
+                return false;
+            }
+        }
+        return array() !== $shown;
+    }
+
     private static function is_sfaf_path( $url, $path ) {
         $parts = wp_parse_url( $url );
         $host  = strtolower( (string) ( $parts['host'] ?? '' ) );
@@ -1782,30 +1942,6 @@ class SFAF_Chat_Endpoint {
             }
         }
         return null;
-    }
-
-    /**
-     * May this page be the button under several events? Not an event or a post, and
-     * not the page of one program unless every event shown is that program's (a
-     * World AIDS Day list is not an Aging Services list because one event is theirs).
-     */
-    private static function list_page_ok( array $page, array $shown, array $core, array $pages ) {
-        if ( in_array( $page['type'] ?? 'page', array( 'event', 'post' ), true ) ) {
-            return false;
-        }
-        $orgs = array();
-        foreach ( $shown as $e ) {
-            foreach ( (array) ( $e['organizers'] ?? array() ) as $o ) {
-                $orgs[ $o ] = ( $orgs[ $o ] ?? 0 ) + 1;
-            }
-        }
-        foreach ( $orgs as $o => $n ) {
-            $pp = self::program_page( array( (string) $o ), $core, $pages );
-            if ( null !== $pp && $pp['id'] === ( $page['id'] ?? '' ) && $n < count( $shown ) ) {
-                return false;
-            }
-        }
-        return true;
     }
 
     /** An event card as Read aloud says it, one thing to a line: no address, no alt text. */

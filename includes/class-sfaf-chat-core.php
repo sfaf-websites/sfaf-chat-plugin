@@ -209,7 +209,8 @@ class SFAF_Chat_Core {
         array( 'hepatitis', 'hep', 'hcv' ),
         array( 'sti', 'std' ),
         array( 'overdose', 'narcan', 'naloxone' ),
-        array( 'syringe', 'needle', 'sharps' ),
+        // 1.37.0: "do you accept clean syringes?" said we had nothing on syringes.
+        array( 'syringe', 'needle', 'sharps', 'disposal', 'jeringa', 'aguja' ),
         array( 'donate', 'donation', 'donor' ),
         array( 'job', 'career', 'hiring', 'employment' ),
         array( 'aging', 'older', 'senior', 'elder' ),
