@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.37.0
+Stable tag: 1.37.1
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,16 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.1 =
+* The chat speaks as SFAF and never refers to its sources: no "our page says", "the
+  page doesn't specify", "our leadership page doesn't list" or "according to our
+  website", in English or Spanish. When it can't answer it says plainly that we're not
+  able to confirm it, then gives the next step; when only a close match exists (a role
+  by another title) it gives that directly. Names, titles and other facts are
+  unchanged, and links and buttons are as before.
+* A backstop takes the same wording out of a reply that still has it, keeping the facts
+  after it word for word. Pinned answers are never changed.
 
 = 1.37.0 =
 * Events: questions about a place (at Strut, at the 6th Street Center, at our Main

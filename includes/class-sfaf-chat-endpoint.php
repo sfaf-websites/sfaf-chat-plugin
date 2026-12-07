@@ -142,6 +142,31 @@ class SFAF_Chat_Endpoint {
      */
     const BUTTON_RE         = '/\bbuttons?\b|\bbot[oó]n(?:es)?\b/iu';
     const CONTACT_BUTTON_RE = '/\b(?:messages?|contact\w*|reach|write|mensajes?|escrib\w*|equipo|team)\b[^.!?\n]{0,80}\b(?:buttons?|bot[oó]n)\b|\b(?:buttons?|bot[oó]n)\b[^.!?\n]{0,80}\b(?:messages?|contact\w*|reach|mensajes?|equipo|team)\b/iu';
+    /*
+     * NEVER TALK ABOUT SOURCES (1.37.1). The prompt says to answer as SFAF and never
+     * narrate the knowledge ("Our Ways to Give page notes that...", "Our leadership page
+     * doesn't list a medical director."). This catches what still gets through, at the
+     * start of a sentence or as a "but it doesn't specify whether" clause, and changes
+     * wording only: the facts after the lead-in are kept as written. A "whether/if"
+     * becomes "We're not able to confirm whether"; a bare "doesn't list X" sentence goes
+     * (or becomes NOT_CONFIRMED_TEXT on an unanswered reply). Never on a pin (verbatim).
+     * REVIEW:spanish for es.
+     */
+    const SOURCE_NOUN       = '(?:pages?|website|web\s*site|information|knowledge)';   // not a bare "site": a clinic site
+    const SOURCE_NOUN_ES    = '(?:p[aá]ginas?|sitio\s+web|web|informaci[oó]n)';
+    const SOURCE_VERB       = '(?:says|notes|explains|mentions|states|shows|lists|indicates|confirms|describes)';
+    const SOURCE_VERB_ES    = '(?:dice|indica|explica|menciona|señala|muestra|informa)';
+    const SOURCE_NEG        = '(?:does\s+not|doesn[\'’]t|did\s+not|didn[\'’]t|do\s+not|don[\'’]t)\s+(?:specify|say|mention|list|cover|include|state|confirm|indicate|show|have)';
+    const SOURCE_SAY        = '(?:does\s+not|doesn[\'’]t|did\s+not|didn[\'’]t)\s+(?:specify|say|mention|state|indicate)';   // after a bare "it"
+    const SOURCE_NEG_ES     = 'no\s+(?:especifica|dice|menciona|indica|incluye|aclara|muestra|tiene)';
+    const NOT_CONFIRMED_TEXT = array(
+        'en' => "We're not able to confirm that.",
+        'es' => 'No podemos confirmar eso.',
+    );
+    const NOT_CONFIRMED_LEAD = array(
+        'en' => "We're not able to confirm ",
+        'es' => 'No podemos confirmar ',
+    );
     const MAIN_LINE_TEXT    = array(
         'en' => 'You can reach our team at 415-487-3000.',
         'es' => 'Puedes comunicarte con nuestro equipo al 415-487-3000.',
@@ -1294,6 +1319,12 @@ class SFAF_Chat_Endpoint {
             $answer = self::without_missing_button( $answer, null !== $link || null !== $card || null !== $donate, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' );
         }
 
+        // NEVER TALK ABOUT SOURCES (1.37.1). Before the log and the speech token. On a
+        // crisis reply too (it only takes words away; 988 and 911 are already settled).
+        if ( null === $pin_id ) {
+            $answer = self::without_source_talk( $answer, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en', 'unanswered' === $flag || ! $fully_answered );
+        }
+
         $log_id = SFAF_Chat_Log::write( array(
             'question' => $question,
             'answer'   => $answer,
@@ -1621,6 +1652,123 @@ class SFAF_Chat_Endpoint {
             $out = trim( $out . ( '' === $out ? '' : ' ' ) . self::MAIN_LINE_TEXT[ $lang ] );
         }
         return '' === $out ? self::MAIN_LINE_TEXT[ $lang ] : $out;
+    }
+
+    /**
+     * NEVER TALK ABOUT SOURCES (1.37.1): the reply without narration of where it came
+     * from. Sentence by sentence, lines (bullets) and paragraphs kept:
+     * - a lead-in ("Our Ways to Give page notes that ", "According to our website, ",
+     *   "Según nuestra página, ") goes, and the rest of the sentence starts with a
+     *   capital;
+     * - "..., but it doesn't specify whether X" becomes "... . We're not able to
+     *   confirm whether X"; without whether/if the clause goes;
+     * - a sentence that is only an absence ("Our leadership page doesn't list a
+     *   medical director.") goes, or with whether/if becomes "We're not able to confirm
+     *   whether ...". $unanswered: when nothing else would say so, NOT_CONFIRMED_TEXT
+     *   takes the dropped sentence's place.
+     * Facts are never rewritten: only the words around them. Text with none of this
+     * comes back unchanged.
+     */
+    public static function without_source_talk( $answer, $lang, $unanswered = false ) {
+        $answer = (string) $answer;
+        $n      = self::SOURCE_NOUN;
+        $ne     = self::SOURCE_NOUN_ES;
+        $words  = '(?:[\p{L}\p{N}&\'’.\-]+\s+){0,6}?';
+        $lead   = array(
+            '/^(?:according\s+to|based\s+on|going\s+by|from)\s+(?:our|the|what|this|that)\b[^,.!?\n]{0,60}?\b' . $n . '\b[^,.!?\n]{0,30}?,\s*/iu',
+            '/^(?:our|the|this|that)\s+' . $words . '(?:' . $n . '|web\s+page)\s+' . self::SOURCE_VERB . '(?:\s+that)?\s+/iu',
+            '/^(?:seg[uú]n|de\s+acuerdo\s+con|con\s+base\s+en)\s+(?:nuestr[ao]s?|la|el|lo\s+que|esta|este)\b[^,.!?\n]{0,60}?\b' . $ne . '\b[^,.!?\n]{0,30}?,\s*/iu',
+            '/^(?:nuestr[ao]|la|el|esta|este)\s+' . $ne . '\b[^.!?\n]{0,50}?\s' . self::SOURCE_VERB_ES . '(?:\s+que)?\s+/iu',
+        );
+        $subject    = '(?:the\s+' . $n . '|that\s+' . $n . '|this\s+' . $n . '|our\s+' . $words . '(?:' . $n . '|web\s+page))';
+        $neg_any    = '(?:it\s+' . self::SOURCE_SAY . '|' . $subject . '\s+' . self::SOURCE_NEG . ')';
+        $subject_es = '(?:(?:la|nuestra|esta)\s+' . $ne . '[^,.!?\n]{0,30}?\s+)?';
+        $clause_if  = array(
+            '/,?\s+(?:but|though|although|however|and)\s+' . $neg_any . '\s+(whether|if)\s+/iu',
+            '/,?\s+(?:pero|aunque|sin\s+embargo)\s+' . $subject_es . self::SOURCE_NEG_ES . '\s+(si)\s+/iu',
+        );
+        $clause     = array(
+            '/,?\s+(?:but|though|although|however|and)\s+' . $neg_any . '\b[^.!?\n]*/iu',
+            '/,?\s+(?:pero|aunque|sin\s+embargo)\s+(?:la|nuestra|esta)\s+' . $ne . '[^,.!?\n]{0,30}?\s+' . self::SOURCE_NEG_ES . '\b[^.!?\n]*/iu',
+        );
+        $absent     = array(
+            '/^(?:our|the|this|that)\s+' . $words . '(?:' . $n . '|web\s+page)(?:\s+(?:I|we)\s+have)?\s+' . self::SOURCE_NEG . '\b\s*((?:whether|if)\s+)?/iu',
+            '/^I\s+(?:don[\'’]t|do\s+not|couldn[\'’]t|could\s+not|can[\'’]t|cannot)\s+(?:see|find)\b[^.!?\n]*\b(?:on|in)\s+(?:our|the)\s+' . $words . '(?:' . $n . '|web\s+page)\b/iu',
+            '/^(?:nuestr[ao]|la|el|esta|este)\s+' . $ne . '\b[^.!?\n]{0,50}?\s' . self::SOURCE_NEG_ES . '\b\s*(si\s+)?/iu',
+        );
+        // No mbstring needed (WordPress polyfills only mb_substr and mb_strlen): what
+        // is left starts with an ASCII letter ("we", "ofrecemos") or stays as it is.
+        $upper = function ( $s ) {
+            return preg_replace_callback( '/^[a-z]/', function ( $m ) {
+                return strtoupper( $m[0] );
+            }, $s );
+        };
+        $changed = false;
+        $dropped = false;
+        $lines   = array();
+        foreach ( explode( "\n", $answer ) as $line ) {
+            $kept = array();
+            foreach ( preg_split( '/(?<=[.!?])[ \t]+/u', $line ) as $sentence ) {
+                $s = $sentence;
+                // The lead-in first, so "Based on the information I have, our website
+                // doesn't mention X." is then seen as an absence.
+                foreach ( $lead as $re ) {
+                    $t = preg_replace( $re, '', $s, 1 );
+                    if ( $t !== $s && '' !== trim( $t ) ) {
+                        $s       = $upper( $t );
+                        $changed = true;
+                        break;
+                    }
+                }
+                foreach ( $absent as $re ) {
+                    if ( preg_match( $re, $s, $m ) ) {
+                        $changed = true;
+                        if ( ! empty( $m[1] ) ) {   // "doesn't say whether X" keeps X
+                            $s = self::NOT_CONFIRMED_LEAD[ $lang ] . ( 'es' === $lang ? 'si ' : 'whether ' ) . substr( $s, strlen( $m[0] ) );
+                        } else {
+                            $s       = '';
+                            $dropped = true;
+                        }
+                        break;
+                    }
+                }
+                if ( '' === $s ) {
+                    continue;
+                }
+                foreach ( $clause_if as $re ) {
+                    $t = preg_replace_callback( $re, function ( $m ) use ( $lang ) {
+                        return '. ' . self::NOT_CONFIRMED_LEAD[ $lang ] . ( 'es' === $lang ? 'si ' : 'whether ' );
+                    }, $s, 1 );
+                    if ( $t !== $s ) {
+                        $s       = $t;
+                        $changed = true;
+                    }
+                }
+                foreach ( $clause as $re ) {
+                    $t = preg_replace( $re, '', $s, 1 );
+                    if ( $t !== $s ) {
+                        $s       = rtrim( $t, " ,;:" );
+                        $s      .= preg_match( '/[.!?]$/u', $s ) ? '' : '.';
+                        $changed = true;
+                    }
+                }
+                $kept[] = $s;
+            }
+            if ( array() !== $kept || '' === trim( $line ) ) {
+                $lines[] = implode( ' ', $kept );
+            }
+        }
+        if ( ! $changed ) {
+            return $answer;
+        }
+        $out = trim( preg_replace( "/\n{3,}/", "\n\n", implode( "\n", $lines ) ) );
+        if ( '' === $out ) {
+            return self::NOT_CONFIRMED_TEXT[ $lang ];
+        }
+        if ( $dropped && $unanswered && false === stripos( $out, rtrim( self::NOT_CONFIRMED_LEAD[ $lang ] ) ) ) {
+            $out = self::NOT_CONFIRMED_TEXT[ $lang ] . ' ' . $out;
+        }
+        return $out;
     }
 
     /**
