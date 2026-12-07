@@ -148,7 +148,7 @@ class SFAF_Chat_Endpoint {
      * doesn't list a medical director."). This catches what still gets through, at the
      * start of a sentence or as a "but it doesn't specify whether" clause, and changes
      * wording only: the facts after the lead-in are kept as written. A "whether/if"
-     * becomes "We're not able to confirm whether"; a bare "doesn't list X" sentence goes
+     * becomes "Unfortunately, I don't have any information on whether" (1.37.2); a bare "doesn't list X" sentence goes
      * (or becomes NOT_CONFIRMED_TEXT on an unanswered reply). Never on a pin (verbatim).
      * REVIEW:spanish for es.
      */
@@ -159,14 +159,27 @@ class SFAF_Chat_Endpoint {
     const SOURCE_NEG        = '(?:does\s+not|doesn[\'’]t|did\s+not|didn[\'’]t|do\s+not|don[\'’]t)\s+(?:specify|say|mention|list|cover|include|state|confirm|indicate|show|have)';
     const SOURCE_SAY        = '(?:does\s+not|doesn[\'’]t|did\s+not|didn[\'’]t)\s+(?:specify|say|mention|state|indicate)';   // after a bare "it"
     const SOURCE_NEG_ES     = 'no\s+(?:especifica|dice|menciona|indica|incluye|aclara|muestra|tiene)';
+    // The chat speaking for itself (1.37.2): "I" for what it knows, "we" for SFAF.
     const NOT_CONFIRMED_TEXT = array(
-        'en' => "We're not able to confirm that.",
-        'es' => 'No podemos confirmar eso.',
+        'en' => "Unfortunately, I don't have any information on that.",
+        'es' => 'Lamentablemente, no tengo información sobre eso.',
     );
     const NOT_CONFIRMED_LEAD = array(
-        'en' => "We're not able to confirm ",
-        'es' => 'No podemos confirmar ',
+        'en' => "Unfortunately, I don't have any information on ",
+        'es' => 'Lamentablemente, no tengo información sobre ',
     );
+    /*
+     * CHAT VOICE (1.37.2). Wording patterns only, never questions or topics: what is
+     * left of 1.37.1's "We're not able to confirm ..." becomes the chat's own "I don't
+     * have any information on ...", and an apology in "we" ("We're sorry to hear...")
+     * becomes "I'm sorry...". Never on a pin. REVIEW:spanish for es.
+     * $m[1] what came before, $m[2] "that/it/this" as the object, $m[3] "that" as a
+     * conjunction ("confirm that we..." = "on whether we...").
+     */
+    const CANT_CONFIRM_RE    = '/(^|[.!?]\s+|,?\s+(?:but|though|although|however|and|so)\s+)(?:we(?:\s*[\'’]re|\s+are)\s+(?:not\s+able|unable)\s+to|we\s+(?:can[\'’]t|cannot|aren[\'’]t\s+able\s+to))\s+(?:currently\s+)?confirm(?:\s+(that|it|this)(?=\s*(?:[.!?,;:]|$))|\s+(that)\s+(?=\w))?\s*/iu';
+    const CANT_CONFIRM_ES_RE = '/(^|[.!?]\s+|,?\s+(?:pero|aunque|sin\s+embargo)\s+)no\s+(?:podemos|es\s+posible)\s+confirmar(?:(lo|\s+eso|\s+esto)(?=\s*(?:[.!?,;:]|$))|\s+(que)\s+(?=\w))?\s*/iu';
+    const WE_SORRY_RE        = '/\bwe(?:\s*[\'’]re|\s+are)\s+((?:so\s+|very\s+|really\s+|truly\s+)?sorry)\b/iu';
+    const WE_SORRY_ES_RE     = '/\b([Ll])amentamos\b/u';
     const MAIN_LINE_TEXT    = array(
         'en' => 'You can reach our team at 415-487-3000.',
         'es' => 'Puedes comunicarte con nuestro equipo al 415-487-3000.',
@@ -1323,6 +1336,8 @@ class SFAF_Chat_Endpoint {
         // crisis reply too (it only takes words away; 988 and 911 are already settled).
         if ( null === $pin_id ) {
             $answer = self::without_source_talk( $answer, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en', 'unanswered' === $flag || ! $fully_answered );
+            // CHAT VOICE (1.37.2): "I" for what the chat knows, "we" for SFAF.
+            $answer = self::in_chat_voice( $answer, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' );
         }
 
         $log_id = SFAF_Chat_Log::write( array(
@@ -1660,11 +1675,12 @@ class SFAF_Chat_Endpoint {
      * - a lead-in ("Our Ways to Give page notes that ", "According to our website, ",
      *   "Según nuestra página, ") goes, and the rest of the sentence starts with a
      *   capital;
-     * - "..., but it doesn't specify whether X" becomes "... . We're not able to
-     *   confirm whether X"; without whether/if the clause goes;
+     * - "..., but it doesn't specify whether X" becomes "... . Unfortunately, I
+     *   don't have any information on whether X" (1.37.2 wording); without whether/if
+     *   the clause goes;
      * - a sentence that is only an absence ("Our leadership page doesn't list a
-     *   medical director.") goes, or with whether/if becomes "We're not able to confirm
-     *   whether ...". $unanswered: when nothing else would say so, NOT_CONFIRMED_TEXT
+     *   medical director.") goes, or with whether/if becomes NOT_CONFIRMED_LEAD +
+     *   "whether ...". $unanswered: when nothing else would say so, NOT_CONFIRMED_TEXT
      *   takes the dropped sentence's place.
      * Facts are never rewritten: only the words around them. Text with none of this
      * comes back unchanged.
@@ -1769,6 +1785,41 @@ class SFAF_Chat_Endpoint {
             $out = self::NOT_CONFIRMED_TEXT[ $lang ] . ' ' . $out;
         }
         return $out;
+    }
+
+    /**
+     * CHAT VOICE (1.37.2): the chat says "I" for what it knows and doesn't, "we" for
+     * SFAF. Wording patterns only, whatever the question:
+     * - "We're not able to confirm whether X" (or can't, cannot, unable) becomes
+     *   "Unfortunately, I don't have any information on whether X"; "..., but we're not
+     *   able to confirm X" starts its own sentence; "confirm that." becomes "on that.";
+     *   Spanish "No podemos confirmar si X" the same (REVIEW:spanish);
+     * - "We're sorry" becomes "I'm sorry"; Spanish "Lamentamos" becomes "Lamento".
+     * Text with none of this comes back unchanged.
+     */
+    public static function in_chat_voice( $answer, $lang ) {
+        $answer = (string) $answer;
+        $out    = preg_replace_callback( self::CANT_CONFIRM_RE, function ( $m ) {
+            $before = $m[1];
+            if ( '' !== $before && ! preg_match( '/^[.!?]/', $before ) ) {
+                $before = '. ';   // ", but we're not able..." ends the sentence before it
+            }
+            $tail = ! empty( $m[2] ) ? 'that' : ( ! empty( $m[3] ) ? 'whether ' : '' );
+            return $before . self::NOT_CONFIRMED_LEAD['en'] . $tail;
+        }, $answer );
+        $out    = preg_replace_callback( self::CANT_CONFIRM_ES_RE, function ( $m ) {
+            $before = $m[1];
+            if ( '' !== $before && ! preg_match( '/^[.!?]/', $before ) ) {
+                $before = '. ';
+            }
+            $tail = ! empty( $m[2] ) ? 'eso' : ( ! empty( $m[3] ) ? 'si ' : '' );
+            return $before . self::NOT_CONFIRMED_LEAD['es'] . $tail;
+        }, (string) $out );
+        $out    = preg_replace_callback( self::WE_SORRY_RE, function ( $m ) {
+            return "I'm " . $m[1];
+        }, (string) $out );
+        $out    = preg_replace( self::WE_SORRY_ES_RE, '$1amento', (string) $out );
+        return null === $out ? $answer : $out;
     }
 
     /**

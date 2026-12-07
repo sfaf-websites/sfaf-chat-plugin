@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.37.1
+Stable tag: 1.37.2
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,16 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.2 =
+* Chat voice: the chat says "I" for itself (what it knows, what it doesn't, what it can
+  help with) and "we" and "our" for SFAF (our services, our locations, our team). When
+  it has no information it says "Unfortunately, I don't have any information on [the
+  thing asked]." and then "Please contact our team using the button below." (or the
+  right next step when the button isn't shown), after answering any part it can.
+  Replaces 1.37.1's "We're not able to confirm...". The complaint opener is now "I'm
+  sorry to hear you had a bad experience." Spanish wording waits on a native speaker's
+  review. Facts, links and buttons are unchanged.
 
 = 1.37.1 =
 * The chat speaks as SFAF and never refers to its sources: no "our page says", "the
