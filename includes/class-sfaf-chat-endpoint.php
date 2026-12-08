@@ -319,6 +319,9 @@ class SFAF_Chat_Endpoint {
     // to "all". null = every source.
     const SCOPES = array( 'all' => null );
 
+    /** Access-Control-Max-Age on the widget's routes (1.37.3): Chrome's ceiling, 2 hours. */
+    const PREFLIGHT_MAX_AGE = 7200;
+
     const ALLOWED_FLAGS = array( 'personal_advice', 'out_of_scope', 'crisis', 'unanswered' );
 
     public function register() {
@@ -424,6 +427,9 @@ class SFAF_Chat_Endpoint {
                 header( 'Access-Control-Allow-Origin: ' . $origin );
                 header( 'Access-Control-Allow-Methods: POST, OPTIONS' );
                 header( 'Access-Control-Allow-Headers: Content-Type' );
+                // The browser may reuse its preflight answer for 2 hours (1.37.3), so a
+                // question costs one round trip, not two. Chrome's ceiling is 7200.
+                header( 'Access-Control-Max-Age: ' . self::PREFLIGHT_MAX_AGE );
             }
             header( 'Vary: Origin', false );
         }
@@ -677,7 +683,7 @@ class SFAF_Chat_Endpoint {
         $posts         = array();
         $post_titles = array();
         $query       = array();
-        $index       = SFAF_Chat_Core::read_json( SFAF_Chat_Core::index_path() );
+        $index       = SFAF_Chat_Core::read_index();   // cached (1.37.3)
         $index_pages = array();
         if ( isset( $index['records'] ) && is_array( $index['records'] ) ) {
             $candidates       = array();
@@ -848,13 +854,21 @@ class SFAF_Chat_Endpoint {
         $enc   = JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE;
         $today = wp_date( 'l, F j, Y', null, SFAF_Chat_Core::timezone() );
 
+        // ORDER FOR CACHING (1.37.3). What is the same all day comes first, so Google's
+        // implicit cache can reuse it from one question to the next: the prompt, the
+        // special instructions, the curated knowledge, then the contact and report
+        // sections (they change only when staff edit a setting). After that, what
+        // changes: today's date, the pages and events for this question, and CURRENT
+        // STATUS last. Same sections, same words as before; only the order moved.
         $system_instruction = $system_prompt
             . self::special_instructions_block()
+            . "\n\n## KNOWLEDGE BASE (curated)\n"
+            . json_encode( array_map( $for_model, $core ), $enc )
+            . self::contact_section()
+            . self::report_section()
             . "\n\n## TODAY'S DATE\n"
             . "Today is {$today}. This date is supplied by the server and is authoritative. "
-            . "Never infer, guess, or calculate dates yourself.\n\n"
-            . "## KNOWLEDGE BASE (curated)\n"
-            . json_encode( array_map( $for_model, $core ), $enc );
+            . "Never infer, guess, or calculate dates yourself.";
 
         if ( array() !== $subject_pages ) {
             $names = array_values( array_unique( array_map( function ( $r ) {
@@ -965,8 +979,7 @@ class SFAF_Chat_Endpoint {
 
         // Closures from the calendar and staff alerts, when there is something current
         // or the visitor asks whether we're open. Empty otherwise, so it adds nothing.
-        $system_instruction .= self::contact_section();
-        $system_instruction .= self::report_section();
+        // (CONTACT FORM and REPORT CATEGORIES moved up, before the date, in 1.37.3.)
         $system_instruction .= SFAF_Chat_Closures::status_section( $question, SFAF_Chat_Alerts::active() );
 
         /* --------------------------- CALL GEMINI -------------------------- */
@@ -978,6 +991,7 @@ class SFAF_Chat_Endpoint {
             'contents'          => $contents,
             'generationConfig'  => array(
                 'temperature'      => 0.2,
+                // thinkingConfig is added below (1.37.3), only for a model that takes a level.
                 'responseMimeType' => 'application/json',
                 'responseSchema'   => array(
                     'type'       => 'object',
@@ -1011,6 +1025,13 @@ class SFAF_Chat_Endpoint {
         $model    = SFAF_Chat_Credentials::model();
         $endpoint = $api_base . '/models/' . rawurlencode( $model ) . ':generateContent';
 
+        // THINKING LEVEL (1.37.3), from the General screen. None for a model that takes
+        // no level, which leaves the request exactly as before.
+        $thinking = SFAF_Chat_Models::thinking_level( $model );
+        if ( null !== $thinking ) {
+            $payload['generationConfig']['thinkingConfig'] = array( 'thinkingLevel' => $thinking );
+        }
+
         $call = self::call_gemini( $endpoint, array(
             // The key travels in a header, not the query string: query strings are
             // the part most likely to end up in an access log or an error page.
@@ -1024,6 +1045,9 @@ class SFAF_Chat_Endpoint {
         $reply     = $call['reply'];
         $http_code = $call['http'];
         $attempts  = $call['attempts'];
+        // Speed (1.37.3): how long Gemini took, and the level sent. Token counts are
+        // added once the reply is read.
+        $speed     = array( 'ms_gemini' => $call['ms'], 'thinking' => $thinking );
 
         if ( is_wp_error( $reply ) || $http_code >= 400 ) {
             // Log the failure, but never the key and never the upstream body
@@ -1038,7 +1062,7 @@ class SFAF_Chat_Endpoint {
                 'http'     => $http_code,
                 'model'    => $model,
                 'attempts' => $attempts,
-            ) );
+            ) + $speed + array( 'ms_total' => self::ms_so_far() ) );
             return $this->fail( 'The assistant is unavailable right now. Please try again shortly.', 502 );
         }
 
@@ -1046,6 +1070,7 @@ class SFAF_Chat_Endpoint {
 
         $data       = json_decode( (string) wp_remote_retrieve_body( $reply ), true );
         $model_text = $data['candidates'][0]['content']['parts'][0]['text'] ?? '';
+        $speed     += self::usage( $data );
         $parsed     = json_decode( (string) $model_text, true );
 
         // Fail soft: the model returned something unparseable. Give a safe, friendly
@@ -1063,7 +1088,7 @@ class SFAF_Chat_Endpoint {
                 'link'     => null,
                 'model'    => $model,
                 'attempts' => $attempts,
-            ) );
+            ) + $speed + array( 'ms_total' => self::ms_so_far() ) );
 
             return new WP_REST_Response( array(
                 'ok'       => true,
@@ -1351,7 +1376,7 @@ class SFAF_Chat_Endpoint {
             'pin'      => $pin_id,
             'model'    => $model,
             'attempts' => $attempts,
-        ) );
+        ) + $speed + array( 'ms_total' => self::ms_so_far() ) );
 
         // The insights report (1.23.0): the model's team and label, cleaned and folded
         // into the ones in use, and whether the chat struggled. Counts only.
@@ -1403,7 +1428,7 @@ class SFAF_Chat_Endpoint {
      * Stops at MAX_ATTEMPTS, or sooner if the time left couldn't fit another useful
      * attempt. A 404 or other 4xx comes straight back: it will never get better.
      *
-     * @return array{reply:mixed,http:int,attempts:int}
+     * @return array{reply:mixed,http:int,attempts:int,ms:int} ms: the whole call, waits included.
      */
     public static function call_gemini( $endpoint, array $request ) {
         $budget  = (float) apply_filters( 'sfaf_chat_retry_budget', self::RETRY_BUDGET_SECONDS );
@@ -1436,7 +1461,37 @@ class SFAF_Chat_Endpoint {
             usleep( (int) ( $delay * 1000000 ) );
         }
 
-        return array( 'reply' => $reply, 'http' => $http, 'attempts' => $attempt );
+        return array( 'reply' => $reply, 'http' => $http, 'attempts' => $attempt, 'ms' => (int) round( ( microtime( true ) - $start ) * 1000 ) );
+    }
+
+    /**
+     * Milliseconds since PHP started on this request (1.37.3): WordPress loading, our
+     * work and the Gemini call, up to the log write. What the server adds to a reply.
+     */
+    private static function ms_so_far() {
+        $start = (float) ( $_SERVER['REQUEST_TIME_FLOAT'] ?? 0 );
+        return $start > 0 ? (int) round( ( microtime( true ) - $start ) * 1000 ) : null;
+    }
+
+    /**
+     * Google's token counts from a generateContent reply (1.37.3), as log columns. A
+     * count Google leaves out is null, except cached and thinking, which Google omits
+     * when they are zero: those read 0 once the reply has usageMetadata at all.
+     */
+    public static function usage( $data ) {
+        $u = is_array( $data ) && is_array( $data['usageMetadata'] ?? null ) ? $data['usageMetadata'] : null;
+        if ( null === $u ) {
+            return array();
+        }
+        $n = function ( $k, $zero ) use ( $u ) {
+            return isset( $u[ $k ] ) && is_numeric( $u[ $k ] ) ? (int) $u[ $k ] : ( $zero ? 0 : null );
+        };
+        return array(
+            'tok_in'     => $n( 'promptTokenCount', false ),
+            'tok_cached' => $n( 'cachedContentTokenCount', true ),
+            'tok_think'  => $n( 'thoughtsTokenCount', true ),
+            'tok_out'    => $n( 'candidatesTokenCount', false ),
+        );
     }
 
     /**

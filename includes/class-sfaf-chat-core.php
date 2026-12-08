@@ -81,7 +81,97 @@ class SFAF_Chat_Core {
         if ( false === $json || false === @file_put_contents( $tmp, $json, LOCK_EX ) ) {
             return false;
         }
-        return @rename( $tmp, $path );
+        $ok = @rename( $tmp, $path );
+        if ( $path === self::index_path() ) {
+            self::flush_index_cache();   // the indexer just changed it (1.37.3)
+        }
+        return $ok;
+    }
+
+    /* ============================ PAGE INDEX CACHE ======================== */
+    /*
+     * The decoded page index (1.37.3), so a question doesn't read and decode the whole
+     * file again. Held where it can outlive the request: a persistent object cache
+     * (Redis, Memcached, LiteSpeed's) if the site has one, else APCu if PHP has it.
+     * With neither, only for the rest of this request, which is what reading the file
+     * already gave. Each copy carries the file's modified time and size and is used
+     * only while they still match, and every index write clears it
+     * (write_json_atomic), so a reindex shows at once.
+     */
+    const INDEX_CACHE_GROUP = 'sfaf_chat';
+    const INDEX_CACHE_KEY   = 'page_index';
+    const INDEX_CACHE_TTL   = DAY_IN_SECONDS;
+
+    /** @var array|null This request's copy: {sig, data}. */
+    private static $index_memo = null;
+
+    /** The file's identity right now, or '' when it is missing. */
+    private static function index_sig( $path ) {
+        clearstatcache( true, $path );
+        return is_file( $path ) ? (int) @filemtime( $path ) . ':' . (int) @filesize( $path ) : '';
+    }
+
+    /** APCu's key: one per index file, so two sites on one server never share. */
+    private static function index_apcu_key( $path ) {
+        return 'sfaf_chat_index_' . md5( $path );
+    }
+
+    private static function apcu_on() {
+        return function_exists( 'apcu_fetch' ) && function_exists( 'apcu_enabled' ) && apcu_enabled();
+    }
+
+    /** Where the cached copy came from on the last read: memo, object, apcu or file. For tests. */
+    public static $index_from = '';
+
+    /** The page index, decoded, or null if missing or invalid. Same as read_json() on it. */
+    public static function read_index() {
+        $path = self::index_path();
+        $sig  = self::index_sig( $path );
+        if ( '' === $sig ) {
+            self::$index_from = 'file';
+            return null;
+        }
+        if ( is_array( self::$index_memo ) && self::$index_memo['sig'] === $sig ) {
+            self::$index_from = 'memo';
+            return self::$index_memo['data'];
+        }
+        $hit = null;
+        if ( wp_using_ext_object_cache() ) {
+            $got = wp_cache_get( self::INDEX_CACHE_KEY, self::INDEX_CACHE_GROUP );
+            if ( is_array( $got ) && ( $got['sig'] ?? '' ) === $sig ) {
+                $hit              = $got;
+                self::$index_from = 'object';
+            }
+        } elseif ( self::apcu_on() ) {
+            $ok  = false;
+            $got = apcu_fetch( self::index_apcu_key( $path ), $ok );
+            if ( $ok && is_array( $got ) && ( $got['sig'] ?? '' ) === $sig ) {
+                $hit              = $got;
+                self::$index_from = 'apcu';
+            }
+        }
+        if ( null === $hit ) {
+            $hit              = array( 'sig' => $sig, 'data' => self::read_json( $path ) );
+            self::$index_from = 'file';
+            if ( is_array( $hit['data'] ) ) {
+                if ( wp_using_ext_object_cache() ) {
+                    wp_cache_set( self::INDEX_CACHE_KEY, $hit, self::INDEX_CACHE_GROUP, self::INDEX_CACHE_TTL );
+                } elseif ( self::apcu_on() ) {
+                    apcu_store( self::index_apcu_key( $path ), $hit, self::INDEX_CACHE_TTL );
+                }
+            }
+        }
+        self::$index_memo = $hit;
+        return $hit['data'];
+    }
+
+    /** Forget every cached copy of the index. Called on every write of it. */
+    public static function flush_index_cache() {
+        self::$index_memo = null;
+        wp_cache_delete( self::INDEX_CACHE_KEY, self::INDEX_CACHE_GROUP );
+        if ( self::apcu_on() ) {
+            apcu_delete( self::index_apcu_key( self::index_path() ) );
+        }
     }
 
     /** Every curated entry that has an id. Used by the endpoint and the pin form. */

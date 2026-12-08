@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.37.2
+Stable tag: 1.37.3
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,22 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.3 =
+* Speed. Every log row now records the server's time on the question, the Gemini call's
+  time and Google's token counts (input, cached, thinking, output), and Insights shows
+  their averages for the range under "Speed". Numbers only, no visitor details.
+* Thinking level: a new setting beside the model on the General screen, sent to Gemini
+  with every request. Default Low (Google's default when none was sent was Medium).
+  Run the real-model checks in SETUP.md after changing it.
+* The browser now reuses its permission check for our routes for 2 hours, instead of
+  asking again before every question.
+* What we send Gemini is reordered so the parts that are the same all day (the prompt,
+  the curated knowledge, the contact and report sections) come first and today's date,
+  pages, events and status after, which lets Google reuse its cache. No wording changed.
+* The upcoming events list is kept for 5 minutes and cleared whenever an event changes;
+  the page index is kept in the server's object cache or APCu when it has one, and
+  cleared whenever the indexer writes it. Closures and alerts are still read fresh.
 
 = 1.37.2 =
 * Chat voice: the chat says "I" for itself (what it knows, what it doesn't, what it can

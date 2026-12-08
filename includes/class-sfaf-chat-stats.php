@@ -367,6 +367,12 @@ class SFAF_Chat_Stats {
             ),
         );
 
+        // The same thinking level as the chat (1.37.3), on every Gemini request.
+        $thinking = SFAF_Chat_Models::thinking_level();
+        if ( null !== $thinking ) {
+            $payload['generationConfig']['thinkingConfig'] = array( 'thinkingLevel' => $thinking );
+        }
+
         $api_base = rtrim( (string) apply_filters( 'sfaf_chat_api_base', 'https://generativelanguage.googleapis.com/v1beta' ), '/' );
         $endpoint = $api_base . '/models/' . rawurlencode( SFAF_Chat_Credentials::model() ) . ':generateContent';
         $call     = SFAF_Chat_Endpoint::call_gemini( $endpoint, array(

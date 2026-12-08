@@ -33,6 +33,55 @@ class SFAF_Chat_Models {
 
     const REDIRECTED = array( 'gemini-3.7-flash', 'gemini-3.5-flash', 'gemini-2.5-flash' );
 
+    /**
+     * THINKING LEVELS (1.37.3): what each model accepts as thinkingConfig.thinkingLevel,
+     * lowest first, from Google's thinking page (generateContent), read 2026-12-08.
+     * Google's default when none is sent: medium on 3.6 and 3.8 Flash, minimal on the
+     * 3.x Flash-Lite models. 3.8 Flash has no minimal. 2.5 Flash-Lite takes no level at
+     * all (thinkingBudget only, and doesn't think by default), and neither does a model
+     * not listed here: for those nothing is sent, so the request is as before 1.37.3.
+     */
+    const THINKING_LEVELS = array(
+        'gemini-3.8-flash'      => array( 'low', 'medium', 'high' ),
+        'gemini-3.6-flash'      => array( 'minimal', 'low', 'medium', 'high' ),
+        'gemini-3.5-flash-lite' => array( 'minimal', 'low', 'medium', 'high' ),
+        'gemini-3.1-flash-lite' => array( 'minimal', 'low', 'medium', 'high' ),
+    );
+
+    /**
+     * The default level: low ("fewest tokens, lowest latency ... fast chat", per
+     * Google). Not minimal: every reply also judges crisis, personal advice, scope and
+     * a dozen schema fields, and minimal is meant for lookups and classification.
+     */
+    const DEFAULT_THINKING = 'low';
+
+    /** @return string[] The levels $model accepts, lowest first; empty = none can be set. */
+    public static function thinking_levels( $model ) {
+        return self::THINKING_LEVELS[ (string) $model ] ?? array();
+    }
+
+    /**
+     * The level sent with $model (default: the saved model): the saved setting when the
+     * model accepts it, else DEFAULT_THINKING when it accepts that, else its lowest.
+     * Null when the model takes no level, and then no thinkingConfig is sent.
+     */
+    public static function thinking_level( $model = null ) {
+        $levels = self::thinking_levels( null === $model ? SFAF_Chat_Credentials::model() : $model );
+        if ( array() === $levels ) {
+            return null;
+        }
+        $saved = (string) SFAF_Chat_Settings::get( 'thinking_level' );
+        if ( in_array( $saved, $levels, true ) ) {
+            return $saved;
+        }
+        return in_array( self::DEFAULT_THINKING, $levels, true ) ? self::DEFAULT_THINKING : $levels[0];
+    }
+
+    /** Every level any model accepts: what the settings form will store. */
+    public static function all_thinking_levels() {
+        return array( 'minimal', 'low', 'medium', 'high' );
+    }
+
     /** @return string[] The stored list, or the built-in one. */
     public static function available() {
         $stored = get_option( self::OPTION );

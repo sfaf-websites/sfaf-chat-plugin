@@ -42,6 +42,8 @@ class SFAF_Chat_Settings {
             'raw_questions'        => false,
             'special_instructions' => '',
             'welcome'              => '',
+            // Gemini thinking level (1.37.3). '' = SFAF_Chat_Models::DEFAULT_THINKING.
+            'thinking_level'       => '',
         );
     }
 

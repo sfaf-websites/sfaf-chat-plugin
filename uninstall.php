@@ -43,6 +43,7 @@ foreach ( array(
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_sfaf\\_chat\\_voice\\_r%' OR option_name LIKE '\\_transient\\_timeout\\_sfaf\\_chat\\_voice\\_r%'" );
 
 delete_site_transient( 'sfaf_chat_updater_release' );
+delete_transient( 'sfaf_chat_events_upcoming' );   // the events cache (1.37.3)
 wp_clear_scheduled_hook( 'sfaf_chat_prune_logs' );
 
 $sfaf_chat_uploads = wp_upload_dir( null, false );

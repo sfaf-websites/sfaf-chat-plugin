@@ -179,9 +179,17 @@ class SFAF_Chat_Admin {
             $mode       = SFAF_Chat_Settings::MODE_OFF;
         }
 
+        // Thinking level (1.37.3): only a known level is stored. One the model doesn't
+        // take falls back to the default when sent (SFAF_Chat_Models::thinking_level).
+        $thinking = (string) ( $post['thinking_level'] ?? '' );
+        if ( ! in_array( $thinking, SFAF_Chat_Models::all_thinking_levels(), true ) ) {
+            $thinking = (string) SFAF_Chat_Settings::get( 'thinking_level' );
+        }
+
         SFAF_Chat_Settings::update( array(
-            'mode'          => $mode,
-            'raw_questions' => ! empty( $post['raw_questions'] ),
+            'mode'           => $mode,
+            'raw_questions'  => ! empty( $post['raw_questions'] ),
+            'thinking_level' => $thinking,
         ) );
 
         if ( array() === $problems ) {
@@ -397,6 +405,29 @@ class SFAF_Chat_Admin {
                         </td>
                     </tr>
                     <tr>
+                        <th scope="row"><label for="sfaf-chat-thinking">Thinking level</label></th>
+                        <td>
+                            <?php
+                            $levels    = SFAF_Chat_Models::thinking_levels( $saved_model );
+                            $level_now = SFAF_Chat_Models::thinking_level( $saved_model );
+                            if ( array() === $levels ) :
+                                ?>
+                                <p id="sfaf-chat-thinking" class="description">This model takes no thinking level, so none is sent.</p>
+                            <?php else : ?>
+                                <select id="sfaf-chat-thinking" name="thinking_level">
+                                    <?php
+                                    foreach ( $levels as $lv ) {
+                                        $note = SFAF_Chat_Models::DEFAULT_THINKING === $lv ? ' (default)' : '';
+                                        printf( '<option value="%s"%s>%s</option>', esc_attr( $lv ), selected( $level_now, $lv, false ), esc_html( ucfirst( $lv ) . $note ) );
+                                    }
+                                    ?>
+                                </select>
+                                <p class="description">How much Gemini reasons before it answers. Lower is faster. Low is the default; Medium is what Google uses when none is sent. The choices are the ones the saved model accepts: after changing the model, save, then check this.</p>
+                            <?php endif; ?>
+                            <p class="description"><strong>After changing the thinking level, run the real-model checks in SETUP.md (section 3, "After a thinking level change").</strong></p>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row"><label for="sfaf-chat-token">Index token</label></th>
                         <td>
                             <input type="password" id="sfaf-chat-token" name="index_token" class="regular-text" value="" autocomplete="new-password">
@@ -441,7 +472,8 @@ class SFAF_Chat_Admin {
             'Version'             => SFAF_CHAT_VERSION,
             'API key saved'       => $yes( SFAF_Chat_Credentials::has( 'api_key' ) ),
             'Model'               => SFAF_Chat_Credentials::model(),
-            'Text-to-Speech key'  => array( 'settings' => 'Yes, saved here', 'config' => 'Yes, in config.php', '' => 'No (browser voice)' )[ SFAF_Chat_Voice::key_source() ],
+            'Thinking level'      => SFAF_Chat_Models::thinking_level() ?? 'None sent (this model takes none)',
+            'Text-to-Speech key' => array( 'settings' => 'Yes, saved here', 'config' => 'Yes, in config.php', '' => 'No (browser voice)' )[ SFAF_Chat_Voice::key_source() ],
             'Read aloud voices'   => SFAF_Chat_Voice::ready() ? SFAF_Chat_Voice::voice_for( 'en' ) . ', ' . SFAF_Chat_Voice::voice_for( 'es' ) : 'Browser voice',
             'System prompt found' => $yes( is_readable( SFAF_Chat_Core::prompt_path() ) ),
             'Knowledge entries'   => (string) count( SFAF_Chat_Core::kb_entries() ),

@@ -27,6 +27,14 @@ class SFAF_Chat_Log {
     const RETENTION_DAYS = 60;
     const CRON_HOOK      = 'sfaf_chat_prune_logs';
 
+    /**
+     * Speed columns (1.37.3): ms_total (the request's server time, from PHP's start to
+     * the log write), ms_gemini (the Gemini call, retries and waits included), and
+     * usageMetadata's promptTokenCount, cachedContentTokenCount, thoughtsTokenCount and
+     * candidatesTokenCount. Plus `thinking`, the level sent (null = none).
+     */
+    const TIMING_COLS = array( 'ms_total', 'ms_gemini', 'tok_in', 'tok_cached', 'tok_think', 'tok_out' );
+
     public static function table() {
         global $wpdb;
         return $wpdb->prefix . 'sfaf_chat_log';
@@ -54,6 +62,13 @@ class SFAF_Chat_Log {
   question text DEFAULT NULL,
   answer text DEFAULT NULL,
   page varchar(255) DEFAULT NULL,
+  ms_total int(10) unsigned DEFAULT NULL,
+  ms_gemini int(10) unsigned DEFAULT NULL,
+  tok_in int(10) unsigned DEFAULT NULL,
+  tok_cached int(10) unsigned DEFAULT NULL,
+  tok_think int(10) unsigned DEFAULT NULL,
+  tok_out int(10) unsigned DEFAULT NULL,
+  thinking varchar(16) DEFAULT NULL,
   PRIMARY KEY  (id),
   KEY ts (ts)
 ) $charset;" );
@@ -66,7 +81,8 @@ class SFAF_Chat_Log {
     }
 
     /**
-     * @param array $entry topic, in_scope, flag, link, pin, http, model, attempts, question, answer, page.
+     * @param array $entry topic, in_scope, flag, link, pin, http, model, attempts, question, answer, page,
+     *                     and the speed columns (TIMING_COLS, thinking).
      * @return int The new row's id, or 0 when it wasn't written.
      */
     public static function write( array $entry ) {
@@ -90,6 +106,12 @@ class SFAF_Chat_Log {
             // The page it was asked on: origin and path only (SFAF_Chat_Core::clean_page_url).
             'page'     => isset( $entry['page'] ) && '' !== (string) $entry['page'] ? mb_substr( (string) $entry['page'], 0, 255 ) : null,
         );
+        // Speed (1.37.3): milliseconds and Google's token counts. Numbers about the
+        // exchange, never about the visitor.
+        foreach ( self::TIMING_COLS as $k ) {
+            $row[ $k ] = isset( $entry[ $k ] ) && is_numeric( $entry[ $k ] ) ? max( 0, (int) $entry[ $k ] ) : null;
+        }
+        $row['thinking'] = isset( $entry['thinking'] ) && is_string( $entry['thinking'] ) ? substr( $entry['thinking'], 0, 16 ) : null;
 
         $suppress = $wpdb->suppress_errors( true );
         $wpdb->insert( self::table(), $row );
@@ -131,7 +153,7 @@ class SFAF_Chat_Log {
         $start = ( new DateTimeImmutable( $from . ' 00:00:00', $tz ) )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
         $end   = ( new DateTimeImmutable( $to . ' 00:00:00', $tz ) )->modify( '+1 day' )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
         $table = self::table();
-        $cols  = 'l.id, l.ts, l.topic, l.in_scope, l.flag, l.link, l.pin, l.http, l.model, l.attempts, l.question, l.answer, l.page';
+        $cols  = 'l.id, l.ts, l.topic, l.in_scope, l.flag, l.link, l.pin, l.http, l.model, l.attempts, l.question, l.answer, l.page, l.ms_total, l.ms_gemini, l.tok_in, l.tok_cached, l.tok_think, l.tok_out, l.thinking';
         if ( '' === (string) $team ) {
             $sql = $wpdb->prepare( "SELECT $cols FROM $table l WHERE l.ts >= %s AND l.ts < %s ORDER BY l.ts ASC, l.id ASC", $start, $end );
         } else {

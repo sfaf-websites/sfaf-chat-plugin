@@ -44,6 +44,10 @@ class SFAF_Chat_Events {
     // The record id for the calendar page. Never change it once live.
     const CALENDAR_ID = 'events-calendar';
 
+    // The upcoming list, cached (1.37.3). Cleared on any event change: see register().
+    const CACHE_KEY     = 'sfaf_chat_events_upcoming';
+    const CACHE_SECONDS = 300;
+
     const MAX_SCAN     = 300;   // upcoming occurrences considered per question, soonest first
     // Matched events handed to the model, one per series (1.30.0, was 6). Ten full
     // records is about the size of RELATED PAGES, and more than a phone-sized list a
@@ -408,6 +412,65 @@ class SFAF_Chat_Events {
      *                 (taxonomy => names), tax_labels
      */
     public static function upcoming() {
+        // Cached for CACHE_SECONDS (1.37.3), and only for the day it was read on, so
+        // midnight never serves yesterday's list. Any change to an event clears it
+        // (register()), so an edit shows on the next question.
+        // Also only for the taxonomies registered now, since a new one adds labels.
+        $day    = wp_date( 'Y-m-d', null, wp_timezone() );
+        $taxes  = md5( wp_json_encode( self::taxonomies() ) );
+        $cached = get_transient( self::CACHE_KEY );
+        if ( is_array( $cached ) && ( $cached['day'] ?? '' ) === $day && ( $cached['taxes'] ?? '' ) === $taxes && is_array( $cached['events'] ?? null ) ) {
+            self::$from_cache = true;
+            return $cached['events'];
+        }
+        self::$from_cache = false;
+        $events = self::query_upcoming();
+        set_transient( self::CACHE_KEY, array( 'day' => $day, 'taxes' => $taxes, 'events' => $events ), self::CACHE_SECONDS );
+        return $events;
+    }
+
+    /** Whether the last upcoming() came from the cache. For tests. */
+    public static $from_cache = false;
+
+    /**
+     * Clear the cache whenever an event changes (1.37.3): saved, published, trashed,
+     * restored or deleted, a field of it changed (cancelled, private, date, time), or
+     * its labels. A change to a label itself (renaming an organizer) clears it too.
+     */
+    public static function register() {
+        add_action( 'save_post_' . self::POST_TYPE, array( __CLASS__, 'flush_cache' ) );
+        foreach ( array( 'trashed_post', 'untrashed_post', 'deleted_post', 'clean_post_cache' ) as $hook ) {
+            add_action( $hook, array( __CLASS__, 'flush_if_event' ) );
+        }
+        foreach ( array( 'added_post_meta', 'updated_post_meta', 'deleted_post_meta' ) as $hook ) {
+            add_action( $hook, function ( $meta_id, $post_id ) {
+                self::flush_if_event( $post_id );
+            }, 10, 2 );
+        }
+        add_action( 'set_object_terms', function ( $post_id ) {
+            self::flush_if_event( $post_id );
+        } );
+        foreach ( array( 'edited_term', 'delete_term' ) as $hook ) {
+            add_action( $hook, function ( $term_id, $tt_id, $taxonomy ) {
+                if ( in_array( $taxonomy, get_object_taxonomies( self::POST_TYPE ), true ) ) {
+                    self::flush_cache();
+                }
+            }, 10, 3 );
+        }
+    }
+
+    public static function flush_if_event( $post_id ) {
+        if ( self::POST_TYPE === get_post_type( (int) $post_id ) ) {
+            self::flush_cache();
+        }
+    }
+
+    public static function flush_cache() {
+        delete_transient( self::CACHE_KEY );
+    }
+
+    /** The query itself, uncached. */
+    private static function query_upcoming() {
         $cancel_key  = class_exists( 'SFAF_Cancellation' ) ? SFAF_Cancellation::META : '_uc_cancelled';
         $private_key = class_exists( 'SFAF_Privacy' ) ? SFAF_Privacy::META : '_uc_private';
 

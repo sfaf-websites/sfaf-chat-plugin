@@ -158,6 +158,9 @@ class SFAF_Chat_Admin_Insights {
             'rows' => count( $rows ), 'total' => 0, 'errors' => 0, 'pinned' => 0, 'crisis' => 0,
             'topics' => array(), 'hours' => array_fill( 0, 24, 0 ), 'pages' => array(),
             'queue' => array(), 'exchanges' => array(), 'raw' => false,
+            // Speed (1.37.3): sums and counts over answered questions that carry them.
+            'speed' => array( 'n' => 0, 'ms_total' => 0, 'ms_gemini' => 0, 'attempts' => 0,
+                'tok_n' => 0, 'tok_in' => 0, 'tok_cached' => 0, 'tok_think' => 0, 'tok_out' => 0, 'levels' => array() ),
         );
         foreach ( $rows as $r ) {
             $flag       = $r['flag'] ?? null;
@@ -171,6 +174,21 @@ class SFAF_Chat_Admin_Insights {
                 continue;
             }
             $c['total']++;
+            if ( null !== ( $r['ms_total'] ?? null ) && null !== ( $r['ms_gemini'] ?? null ) ) {
+                $c['speed']['n']++;
+                $c['speed']['ms_total']  += (int) $r['ms_total'];
+                $c['speed']['ms_gemini'] += (int) $r['ms_gemini'];
+                $c['speed']['attempts']  += max( 1, (int) ( $r['attempts'] ?? 1 ) );
+                $lv = (string) ( $r['thinking'] ?? '' );
+                $lv = '' === $lv ? 'none sent' : $lv;
+                $c['speed']['levels'][ $lv ] = ( $c['speed']['levels'][ $lv ] ?? 0 ) + 1;
+            }
+            if ( null !== ( $r['tok_in'] ?? null ) ) {
+                $c['speed']['tok_n']++;
+                foreach ( array( 'tok_in', 'tok_cached', 'tok_think', 'tok_out' ) as $k ) {
+                    $c['speed'][ $k ] += (int) ( $r[ $k ] ?? 0 );
+                }
+            }
             if ( ! empty( $r['page'] ) ) {
                 $c['pages'][ self::page_label( (string) $r['page'] ) ] = ( $c['pages'][ self::page_label( (string) $r['page'] ) ] ?? 0 ) + 1;
             }
@@ -192,6 +210,42 @@ class SFAF_Chat_Admin_Insights {
         $c['queue']     = array_slice( array_reverse( $c['queue'] ), 0, self::LIST_MAX );
         $c['exchanges'] = array_slice( array_reverse( $c['exchanges'] ), 0, self::LIST_MAX );
         return $c;
+    }
+
+    /**
+     * Speed (1.37.3): averages over the range, from the log. Reply time is the server's
+     * whole time on a question (WordPress, our work and Gemini); the visitor's wait adds
+     * the network both ways. Errors are left out, like everywhere on this screen.
+     */
+    private static function speed( array $s ) {
+        $sec  = function ( $ms ) {
+            return number_format_i18n( $ms / 1000, 1 ) . ' s';
+        };
+        $avg  = function ( $k, $n ) use ( $s ) {
+            return $n > 0 ? $s[ $k ] / $n : 0;
+        };
+        $levels = array();
+        arsort( $s['levels'] );
+        foreach ( $s['levels'] as $lv => $n ) {
+            $levels[] = $lv . ' ' . number_format_i18n( $n );
+        }
+        ?>
+        <section class="sfaf-report-section sfaf-r-speed">
+            <h3>Speed</h3>
+            <?php if ( 0 === $s['n'] ) : ?>
+                <p class="sfaf-report-lead">No timed questions in this range. Times are recorded from version 1.37.3 on.</p>
+            <?php else : ?>
+                <p class="sfaf-report-lead"><?php echo esc_html( sprintf( 'Averages over %s answered questions with times recorded (from 1.37.3 on). Thinking level: %s.', number_format_i18n( $s['n'] ), implode( ', ', $levels ) ) ); ?></p>
+                <ul class="sfaf-r-figs">
+                    <li class="sfaf-r-fig sfaf-speed-total"><span class="sfaf-r-fig-n"><?php echo esc_html( $sec( $avg( 'ms_total', $s['n'] ) ) ); ?></span><span class="sfaf-r-fig-l">Average reply time</span><span class="sfaf-r-fig-sub">On our server, from the question arriving to the answer leaving. The visitor's network adds to it.</span></li>
+                    <li class="sfaf-r-fig sfaf-speed-gemini"><span class="sfaf-r-fig-n"><?php echo esc_html( $sec( $avg( 'ms_gemini', $s['n'] ) ) ); ?></span><span class="sfaf-r-fig-l">Average Gemini time</span><span class="sfaf-r-fig-sub"><?php echo esc_html( sprintf( 'Part of the reply time. %s tries per question on average.', number_format_i18n( $avg( 'attempts', $s['n'] ), 2 ) ) ); ?></span></li>
+                    <?php if ( $s['tok_n'] > 0 ) : ?>
+                    <li class="sfaf-r-fig sfaf-speed-tokens"><span class="sfaf-r-fig-n"><?php echo esc_html( number_format_i18n( $avg( 'tok_in', $s['tok_n'] ) ) ); ?></span><span class="sfaf-r-fig-l">Average input tokens</span><span class="sfaf-r-fig-sub"><?php echo esc_html( sprintf( '%s cached (%s). Then %s thinking and %s output tokens.', number_format_i18n( $avg( 'tok_cached', $s['tok_n'] ) ), self::pct( $s['tok_cached'], $s['tok_in'] ), number_format_i18n( $avg( 'tok_think', $s['tok_n'] ) ), number_format_i18n( $avg( 'tok_out', $s['tok_n'] ) ) ) ); ?></span></li>
+                    <?php endif; ?>
+                </ul>
+            <?php endif; ?>
+        </section>
+        <?php
     }
 
     /** Questions by hour of day: 24 square columns, each with its count above it. */
@@ -406,6 +460,8 @@ class SFAF_Chat_Admin_Insights {
                         <?php endif; ?>
                     </ul>
                 </section>
+
+                <?php self::speed( $log['speed'] ); ?>
 
                 <div class="sfaf-r-pair">
                 <section class="sfaf-report-section sfaf-r-topics">
