@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.37.3
+Stable tag: 1.37.4
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,21 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.4 =
+* Prompt caching fix. The part of every question that doesn't change (the prompt, the
+  special instructions, the curated knowledge, the contact teams) is now held at Google
+  in an explicit cache for an hour after the last question, and each question sends
+  only what changes. In 1.37.3 it was left to Google's implicit cache, which hit about
+  one question in ten. If Google refuses or loses the cache, the question is sent
+  whole, as before. Setting "Prompt cache" on the General screen (Explicit by default,
+  or Implicit only). The report categories moved out of the unchanging part: their
+  labels grow as questions are sorted. Insights > Speed says how each was cached.
+* Send less per question, settings on the General screen: 8 pages (was 12) of at most
+  300 words (was 500), a long page sent as its part most about the question; other
+  sites (Tweaker, Cycle to Zero) only when relevant; 2 blog post excerpts (was 3).
+* The system prompt is shorter: repeated wording merged, no rule removed.
+* SETUP.md 3, "After 1.37.4": real-model checks REQUIRED after this release.
 
 = 1.37.3 =
 * Speed. Every log row now records the server's time on the question, the Gemini call's

@@ -186,11 +186,27 @@ class SFAF_Chat_Admin {
             $thinking = (string) SFAF_Chat_Settings::get( 'thinking_level' );
         }
 
+        // What is sent per question (1.37.4): numbers clamped to their ranges, the two
+        // choices to known values. A missing field keeps what is saved.
+        $send = array();
+        foreach ( array_keys( SFAF_Chat_Settings::RETRIEVAL ) as $k ) {
+            if ( isset( $post[ $k ] ) && is_numeric( $post[ $k ] ) ) {
+                list( , $min, $max ) = SFAF_Chat_Settings::RETRIEVAL[ $k ];
+                $send[ $k ] = max( $min, min( $max, (int) $post[ $k ] ) );
+            }
+        }
+        if ( isset( $post['other_sites'] ) ) {
+            $send['other_sites'] = 'always' === $post['other_sites'] ? 'always' : 'relevant';
+        }
+        if ( isset( $post['prompt_cache'] ) ) {
+            $send['prompt_cache'] = 'implicit' === $post['prompt_cache'] ? 'implicit' : 'explicit';
+        }
+
         SFAF_Chat_Settings::update( array(
             'mode'           => $mode,
             'raw_questions'  => ! empty( $post['raw_questions'] ),
             'thinking_level' => $thinking,
-        ) );
+        ) + $send );
 
         if ( array() === $problems ) {
             $this->stash_notice( array( 'Settings saved.' ), 'success' );
@@ -428,6 +444,42 @@ class SFAF_Chat_Admin {
                         </td>
                     </tr>
                     <tr>
+                        <th scope="row"><label for="sfaf-chat-prompt-cache">Prompt cache</label></th>
+                        <td>
+                            <select id="sfaf-chat-prompt-cache" name="prompt_cache">
+                                <option value="explicit"<?php selected( SFAF_Chat_Prompt_Cache::wanted() ); ?>>Explicit (default)</option>
+                                <option value="implicit"<?php selected( ! SFAF_Chat_Prompt_Cache::wanted() ); ?>>Implicit only</option>
+                            </select>
+                            <p class="description">Explicit keeps the part of every question that doesn't change (the prompt, the curated knowledge, the contact teams) at Google for an hour after the last question, so it isn't sent and read in full each time. Under a cent an hour while in use; each question then costs less. If Google refuses it, questions are sent whole, as with Implicit only.</p>
+                            <p class="description" id="sfaf-chat-cache-status"><?php echo esc_html( SFAF_Chat_Prompt_Cache::status_line() ); ?></p>
+                        </td>
+                    </tr>
+                    <tr>
+                        <th scope="row">Sent with each question</th>
+                        <td>
+                            <?php
+                            $labels = array(
+                                'pages_per_question' => 'Pages per question',
+                                'page_words'         => 'Words per page',
+                                'post_excerpts'      => 'Blog post excerpts',
+                            );
+                            foreach ( $labels as $k => $label ) {
+                                list( , $min, $max ) = SFAF_Chat_Settings::RETRIEVAL[ $k ];
+                                printf( '<p><label for="sfaf-chat-%1$s">%2$s</label> <input type="number" class="small-text" id="sfaf-chat-%1$s" name="%3$s" min="%4$d" max="%5$d" value="%6$d"> <span class="description">(default %7$d)</span></p>',
+                                    esc_attr( str_replace( '_', '-', $k ) ), esc_html( $label ), esc_attr( $k ), $min, $max,
+                                    SFAF_Chat_Settings::retrieval( $k ), SFAF_Chat_Settings::RETRIEVAL[ $k ][0] );
+                            }
+                            ?>
+                            <p><label for="sfaf-chat-other-sites">Other sites (Tweaker, Cycle to Zero)</label>
+                                <select id="sfaf-chat-other-sites" name="other_sites">
+                                    <option value="relevant"<?php selected( SFAF_Chat_Settings::other_sites(), 'relevant' ); ?>>Only when relevant (default)</option>
+                                    <option value="always"<?php selected( SFAF_Chat_Settings::other_sites(), 'always' ); ?>>Always, their best matches</option>
+                                </select></p>
+                            <p class="description">Fewer pages and words make each answer faster and cheaper; too few and an answer can miss a page that had it. A page longer than the word limit is sent as its part most about the question. "Only when relevant" sends another site's pages when the question names the site or its subject, or when they match as well as the pages we send. Blog posts beyond the excerpts go as titles only (7). The curated knowledge is always sent in full.</p>
+                            <p class="description"><strong>After changing any of these, run the real-model checks in SETUP.md (section 3, "After 1.37.4").</strong></p>
+                        </td>
+                    </tr>
+                    <tr>
                         <th scope="row"><label for="sfaf-chat-token">Index token</label></th>
                         <td>
                             <input type="password" id="sfaf-chat-token" name="index_token" class="regular-text" value="" autocomplete="new-password">
@@ -473,6 +525,7 @@ class SFAF_Chat_Admin {
             'API key saved'       => $yes( SFAF_Chat_Credentials::has( 'api_key' ) ),
             'Model'               => SFAF_Chat_Credentials::model(),
             'Thinking level'      => SFAF_Chat_Models::thinking_level() ?? 'None sent (this model takes none)',
+            'Prompt cache'        => SFAF_Chat_Prompt_Cache::status_line(),
             'Text-to-Speech key' => array( 'settings' => 'Yes, saved here', 'config' => 'Yes, in config.php', '' => 'No (browser voice)' )[ SFAF_Chat_Voice::key_source() ],
             'Read aloud voices'   => SFAF_Chat_Voice::ready() ? SFAF_Chat_Voice::voice_for( 'en' ) . ', ' . SFAF_Chat_Voice::voice_for( 'es' ) : 'Browser voice',
             'System prompt found' => $yes( is_readable( SFAF_Chat_Core::prompt_path() ) ),

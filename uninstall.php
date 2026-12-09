@@ -35,6 +35,7 @@ foreach ( array(
     'sfaf_chat_voice',
     'sfaf_chat_voices',
     'sfaf_chat_key_status',
+    'sfaf_chat_prompt_cache',   // 1.37.4: the explicit cache's name; Google drops it within the hour
 ) as $sfaf_chat_option ) {
     delete_option( $sfaf_chat_option );
 }
@@ -44,6 +45,8 @@ $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient
 
 delete_site_transient( 'sfaf_chat_updater_release' );
 delete_transient( 'sfaf_chat_events_upcoming' );   // the events cache (1.37.3)
+delete_transient( 'sfaf_chat_prompt_cache_lock' );       // 1.37.4
+delete_transient( 'sfaf_chat_prompt_cache_cooldown' );   // 1.37.4
 wp_clear_scheduled_hook( 'sfaf_chat_prune_logs' );
 
 $sfaf_chat_uploads = wp_upload_dir( null, false );

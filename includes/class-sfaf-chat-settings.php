@@ -33,6 +33,29 @@ class SFAF_Chat_Settings {
     const DEFAULT_WELCOME = 'Hi! How can I help you today?';
     const MAX_WELCOME     = 300;
 
+    /**
+     * WHAT IS SENT PER QUESTION (1.37.4), General screen: default, lowest, highest.
+     * Before 1.37.4: 12 pages of up to 500 words, 3 blog excerpts, and the other sites'
+     * best 4 pages on every question.
+     */
+    const RETRIEVAL = array(
+        'pages_per_question' => array( 8, 1, 20 ),
+        'page_words'         => array( 300, 100, 1000 ),
+        'post_excerpts'      => array( 2, 0, 5 ),
+    );
+
+    /** A retrieval number, clamped to its range; anything not a number is the default. */
+    public static function retrieval( $key ) {
+        list( $default, $min, $max ) = self::RETRIEVAL[ $key ];
+        $v = self::get( $key );
+        return is_numeric( $v ) ? max( $min, min( $max, (int) $v ) ) : $default;
+    }
+
+    /** 'relevant' (default: only when the question is about them) or 'always' (before 1.37.4). */
+    public static function other_sites() {
+        return 'always' === self::get( 'other_sites' ) ? 'always' : 'relevant';
+    }
+
     /** First-run text for the special instructions. Editable, and may be cleared. */
     const SEED_INSTRUCTIONS = 'Never use em dashes; use commas or periods instead';
 
@@ -44,6 +67,13 @@ class SFAF_Chat_Settings {
             'welcome'              => '',
             // Gemini thinking level (1.37.3). '' = SFAF_Chat_Models::DEFAULT_THINKING.
             'thinking_level'       => '',
+            // How much is sent per question (1.37.4). See retrieval() for the ranges.
+            'pages_per_question'   => self::RETRIEVAL['pages_per_question'][0],
+            'page_words'           => self::RETRIEVAL['page_words'][0],
+            'post_excerpts'        => self::RETRIEVAL['post_excerpts'][0],
+            'other_sites'          => 'relevant',
+            // 'explicit' (default) or 'implicit': see SFAF_Chat_Prompt_Cache.
+            'prompt_cache'         => 'explicit',
         );
     }
 

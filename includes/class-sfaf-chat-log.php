@@ -69,6 +69,7 @@ class SFAF_Chat_Log {
   tok_think int(10) unsigned DEFAULT NULL,
   tok_out int(10) unsigned DEFAULT NULL,
   thinking varchar(16) DEFAULT NULL,
+  cache varchar(12) DEFAULT NULL,
   PRIMARY KEY  (id),
   KEY ts (ts)
 ) $charset;" );
@@ -112,6 +113,8 @@ class SFAF_Chat_Log {
             $row[ $k ] = isset( $entry[ $k ] ) && is_numeric( $entry[ $k ] ) ? max( 0, (int) $entry[ $k ] ) : null;
         }
         $row['thinking'] = isset( $entry['thinking'] ) && is_string( $entry['thinking'] ) ? substr( $entry['thinking'], 0, 16 ) : null;
+        // How the stable part went (1.37.4): explicit, created, implicit or fallback.
+        $row['cache']    = isset( $entry['cache'] ) && is_string( $entry['cache'] ) ? substr( $entry['cache'], 0, 12 ) : null;
 
         $suppress = $wpdb->suppress_errors( true );
         $wpdb->insert( self::table(), $row );
@@ -153,7 +156,7 @@ class SFAF_Chat_Log {
         $start = ( new DateTimeImmutable( $from . ' 00:00:00', $tz ) )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
         $end   = ( new DateTimeImmutable( $to . ' 00:00:00', $tz ) )->modify( '+1 day' )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
         $table = self::table();
-        $cols  = 'l.id, l.ts, l.topic, l.in_scope, l.flag, l.link, l.pin, l.http, l.model, l.attempts, l.question, l.answer, l.page, l.ms_total, l.ms_gemini, l.tok_in, l.tok_cached, l.tok_think, l.tok_out, l.thinking';
+        $cols  = 'l.id, l.ts, l.topic, l.in_scope, l.flag, l.link, l.pin, l.http, l.model, l.attempts, l.question, l.answer, l.page, l.ms_total, l.ms_gemini, l.tok_in, l.tok_cached, l.tok_think, l.tok_out, l.thinking, l.cache';
         if ( '' === (string) $team ) {
             $sql = $wpdb->prepare( "SELECT $cols FROM $table l WHERE l.ts >= %s AND l.ts < %s ORDER BY l.ts ASC, l.id ASC", $start, $end );
         } else {
