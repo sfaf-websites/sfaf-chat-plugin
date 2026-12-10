@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.37.4
+Stable tag: 1.37.5
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,23 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.5 =
+* Events: what a date question shows is now decided by the chat, not the model. One day
+  ("tomorrow", "Saturday", "Thursday next week", "December 18"): that day's events,
+  soonest first, up to six, then "There are X more events that day." Several days
+  ("this week", "next week", "this month", "this week or next week"): no list, the
+  exact number from the calendar and the events calendar ("We have 24 events coming up
+  next week."). This weekend: listed when six or fewer, else the number. A topic
+  ("Spanish-speaking events"): matching events soonest first, up to six, then "There
+  are X more coming up." One event is still its card; none is said plainly.
+* A question that names its own date no longer borrows a topic from earlier messages:
+  "What's on this week?" after "events on Saturday" showed only the Saturday Coffee
+  Social. Earlier messages lend a follow-up their subject, never their day words.
+* Words like "anything", "show me", "what's on" and "hay" are no longer topics, and
+  with a date named, a word found only in an event's description is not a topic either.
+* Spanish lines ("Tenemos 24 eventos la próxima semana...", "Hay X eventos más...")
+  await review by a native speaker.
 
 = 1.37.4 =
 * Prompt caching fix. The part of every question that doesn't change (the prompt, the

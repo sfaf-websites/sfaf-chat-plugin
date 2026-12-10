@@ -471,6 +471,8 @@
      */
     '#sfaf-chat .sfaf-msg .sfaf-evlist{margin-top:10px;}',
     '#sfaf-chat .sfaf-msg .sfaf-evlist>.sfaf-ev+.sfaf-ev{margin-top:10px;}',
+    // "There are X more events that day." after the list (1.37.5).
+    '#sfaf-chat .sfaf-msg .sfaf-p.sfaf-evmore{margin-top:10px;}',
     '#sfaf-chat a.sfaf-ev-title{color:inherit;font-weight:700;text-decoration:underline;',
     '  text-underline-offset:2px;text-decoration-thickness:1px;overflow-wrap:anywhere;}',
     '#sfaf-chat a.sfaf-ev-title:hover{text-decoration-thickness:2px;}',
@@ -1201,6 +1203,14 @@
     scrollDown();
   }
 
+  // The server's "There are X more ..." line, after the list or the text (1.37.5).
+  // Text only, as written; the calendar is the button below.
+  function addEventsMore(bubble, text) {
+    if (!bubble || typeof text !== 'string' || !text) return;
+    bubble.appendChild(el('p', 'sfaf-p sfaf-evmore', text));
+    scrollDown();
+  }
+
   // One event (1.32.0): its image (alt = the title), the title linked, day and time,
   // place, later dates, and the yellow button to its page named by the title. The
   // program it belongs to follows as a line of text, linked, never as a button.
@@ -1481,6 +1491,7 @@
         b.firstChild.classList.add('sfaf-caution');
       }
       if (Array.isArray(e.events)) addEvents(b, e.events);
+      if (typeof e.more === 'string') addEventsMore(b, e.more);
     }
     else if (e.t === 'success' && typeof e.text === 'string') successBubble(e.text);
     else if (e.t === 'card') addCard(e.card);
@@ -1590,6 +1601,8 @@
         }
         var evList = Array.isArray(data.events) && data.events.length ? data.events : null;
         if (evList) addEvents(bubble, evList);
+        var evMore = typeof data.events_more === 'string' && data.events_more ? data.events_more : '';
+        if (evMore) addEventsMore(bubble, evMore);
         var aloud = typeof data.aloud === 'string' ? data.aloud : '';
         // The buttons' labels, as shown and in order, for Read aloud's closing line.
         var buttons = [];
@@ -1616,7 +1629,7 @@
         thread.push({ role: 'assistant', text: threadText(data.answer, aloud) });
         record({ t: 'user', text: question });
         record({ t: 'bot', text: data.answer, caution: data.harm_reduction === true, speech: speech, cat: tag,
-          events: evList, aloud: aloud });
+          events: evList, more: evMore || null, aloud: aloud });
         if (data.card) record({ t: 'card', card: data.card, cat: tag });
         else if (data.link) record({ t: 'link', link: data.link, cat: tag });
         if (data.donate) record({ t: 'donate', donate: data.donate, cat: tag });

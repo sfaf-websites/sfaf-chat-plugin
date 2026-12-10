@@ -110,8 +110,19 @@ class SFAF_Chat_Endpoint {
         'es' => 'Siento mucho que estés pasando por esto, y me alegra que nos hayas escrito.',
     );
 
-    // Events shown under one answer (1.32.0): as many as a window lists, the most sent.
-    const MAX_EVENTS_SHOWN = SFAF_Chat_Events::WINDOW_SENT;
+    // Events shown under one answer: six (1.37.5; was as many as a window lists, 12).
+    // Past it the chat says how many more there are (SFAF_Chat_Events::more_text()).
+    const MAX_EVENTS_SHOWN = SFAF_Chat_Events::SHOW_MAX;
+
+    /*
+     * A one-day list the server shows (1.37.5) under a reply that says there are none,
+     * which the model may write when it picks nothing: the lead is the server's then.
+     * REVIEW:spanish.
+     */
+    const DAY_LIST_LEAD = array(
+        'en' => "Here's what's on our calendar %s:",
+        'es' => 'Esto es lo que hay en nuestro calendario %s:',
+    );
 
     /*
      * NEVER A LIST INTRO WITH NOTHING UNDER IT (1.37.0). On a message about events, a
@@ -1299,7 +1310,31 @@ class SFAF_Chat_Endpoint {
          * server matched for this question are shown; with none matched, a plain "none"
          * replaces the reply. Either way the button is the topic page, else the calendar.
          */
-        $events_q = $showing_ok && ! empty( $live['eventish'] ) && in_array( $topic, array( 'events', 'other' ), true );
+        /*
+         * WHAT THE SERVER DECIDES (1.37.5). A date and no topic is never the model's to
+         * trim. Several days: the exact count and the calendar, no list, in the
+         * server's words. One day, or a weekend of six or fewer: every event the server
+         * selected is shown, whatever ids the model returned.
+         */
+        $display     = $showing_ok ? (string) ( $live['display'] ?? '' ) : '';
+        $ev_window   = is_array( $live['window'] ?? null ) ? $live['window'] : null;
+        $ev_lang     = self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en';
+        $counted     = false;
+        if ( 'count' === $display ) {
+            $counted = true;
+            $shown   = array();
+            $answer  = SFAF_Chat_Events::count_text( (int) ( $live['total'] ?? 0 ), $ev_window, $ev_lang );
+            $card    = null;
+            $link    = ( null !== $calendar && preg_match( '#^https://#i', (string) ( $calendar['url'] ?? '' ) ) ) ? self::link_for( $calendar ) : null;
+            $link_id = null !== $link ? $calendar['id'] : null;
+        } elseif ( 'day' === $display ) {
+            $shown = $pick( array_column( $events, 'id' ) );
+            if ( array() !== $shown && preg_match( self::NO_EVENTS_RE, $answer ) ) {
+                $answer = sprintf( self::DAY_LIST_LEAD[ $ev_lang ], SFAF_Chat_Events::range_words( $ev_window, $ev_lang ) );
+            }
+        }
+
+        $events_q = $showing_ok && ! $counted && ! empty( $live['eventish'] ) && in_array( $topic, array( 'events', 'other' ), true );
         if ( $events_q && array() === $shown ) {
             if ( ! preg_match( self::NO_EVENTS_RE, $answer ) ) {
                 $shown = $pick( array_column( $events, 'id' ) );
@@ -1315,6 +1350,22 @@ class SFAF_Chat_Endpoint {
             }
         }
         $lang       = self::looks_spanish( $answer ) ? 'es' : 'en';
+
+        // Shown soonest first, whatever order the model gave (1.37.5).
+        if ( count( $shown ) > 1 ) {
+            uasort( $shown, function ( $a, $b ) {
+                $x = (array) ( $a['sched'] ?? array() );
+                $y = (array) ( $b['sched'] ?? array() );
+                return array( (string) ( $x['date'] ?? '' ), (string) ( $x['start'] ?? '' ) ?: '99' ) <=> array( (string) ( $y['date'] ?? '' ), (string) ( $y['start'] ?? '' ) ?: '99' );
+            } );
+        }
+
+        // "There are X more" (1.37.5): after a one-day list or a topic list that stops
+        // short of what matched. Counted by the server, never written by the model.
+        $more_count  = ( in_array( $display, array( 'day', 'topic' ), true ) && array() !== $shown )
+            ? max( 0, (int) ( $live['total'] ?? 0 ) - count( $shown ) )
+            : 0;
+        $events_more = $more_count > 0 ? SFAF_Chat_Events::more_text( $more_count, $display, $ev_window, $lang ) : '';
         $events_out = null;
         $aloud      = '';
         if ( 1 === count( $shown ) ) {
@@ -1344,7 +1395,8 @@ class SFAF_Chat_Endpoint {
             if ( null === $button && null !== $program && self::all_of_program( $program, $shown, $core, $index_pages ) ) {
                 $button = $program;
             }
-            if ( null === $button ) {
+            // 1.37.5: with more than the list shows, the calendar, where the rest are.
+            if ( null === $button || ( $more_count > 0 && null !== $calendar ) ) {
                 $button = $calendar;
             }
             $link    = ( null !== $button && preg_match( '#^https://#i', (string) ( $button['url'] ?? '' ) ) ) ? self::link_for( $button ) : null;
@@ -1352,6 +1404,9 @@ class SFAF_Chat_Endpoint {
         }
         if ( is_array( $card ) && 'event' === $card['type'] ) {
             $aloud = self::card_aloud( $card );
+        }
+        if ( '' !== $events_more ) {
+            $aloud = '' !== $aloud ? $aloud . "\n" . $events_more : $events_more;
         }
 
         // Donate button: a donation question, answered. It replaces a plain link to
@@ -1445,6 +1500,8 @@ class SFAF_Chat_Endpoint {
             'card'     => $card,
             // Several events, as the chat lists them under the answer (1.32.0).
             'events'   => $events_out,
+            // "There are X more ..." after the list or the card (1.37.5), or null.
+            'events_more' => '' !== $events_more ? $events_more : null,
             // What Read aloud says after the answer: the list or the event card, plain.
             'aloud'    => '' !== $aloud ? $aloud : null,
             'in_scope' => $answered_in_scope,

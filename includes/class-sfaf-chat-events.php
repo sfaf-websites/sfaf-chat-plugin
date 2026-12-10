@@ -60,6 +60,20 @@ class SFAF_Chat_Events {
     const CANDIDATES   = 20;    // unmatched short list: series, next date each
     const WINDOW_SENT  = 12;    // matched events in a window: each date listed, soonest first
 
+    /*
+     * WHAT THE CHAT SHOWS (1.37.5). At most SHOW_MAX events under one reply; past it
+     * the chat says how many more there are, itself. Which list a question gets is
+     * decided here from its date range and topic, never by the model:
+     *   day    one day, no topic: that day's events, soonest first, all of them
+     *          shown (up to SHOW_MAX), then "There are X more events that day."
+     *   count  several days, no topic ("this week", "next month"): no list, the
+     *          exact count and the calendar. "This weekend" is listed when it holds
+     *          SHOW_MAX or fewer. Exactly one event is always its card.
+     *   topic  a topic or a place, with or without a date: matching events soonest
+     *          first, the model's pick by id, then "There are X more coming up."
+     */
+    const SHOW_MAX = 6;
+
     // Words that make a message about events. Compared after SFAF_Chat_Core::tokenize(),
     // which folds a trailing s, so both spellings are listed where that matters.
     const EVENT_WORDS = array(
@@ -73,6 +87,27 @@ class SFAF_Chat_Events {
         'today', 'tonight', 'tomorrow', 'week', 'weekend', 'month', 'next', 'soon', 'coming',
         'later', 'now', 'date', 'time', 'schedule', 'hoy', 'mañana', 'manana', 'semana', 'fin',
         'mes', 'próximo', 'proximo', 'próxima', 'proxima', 'pronto', 'noche',
+        // 1.37.5: parts of a day, so "Saturday morning" is a day, not a topic.
+        'morning', 'afternoon', 'evening', 'noon', 'tarde', 'two', 'dos',
+    );
+
+    /*
+     * Words that ask, never name a subject (1.37.5). "Anything happening this week?"
+     * made "anything" a topic, and one event whose description said it was the whole
+     * answer. Compared after tokenize(), which folds a trailing s on longer words and
+     * drops its stopwords first ("estas" arrives as "esta"). A filler word missed here
+     * still can't shrink a date question: see the strong-match rule in find().
+     */
+    const FILLER_WORDS = array(
+        'anything', 'something', 'everything', 'stuff', 'thing', 'show', 'list', 'see', 'look',
+        'looking', 'check', 'offer', 'offering', 'available', 'plan', 'planned', 'around', 'lineup',
+        'agenda', 'whats', 'happen', 'happens', 'taking', 'place', 'held', 'attend', 'join', 'go',
+        'fun', 'good', 'great', 'interesting', 'cool', 'lot', 'many', 'people', 'folk', 'folks',
+        'let', 'give', 'share', 'recommend', 'suggest', 'right', 'should', 'might', 'maybe',
+        'qué', 'hay', 'algo', 'tienen', 'tiene', 'tenemos', 'ver', 'mostrar', 'muestra',
+        'muéstrame', 'muestrame', 'lista', 'pasando', 'pasa', 'ofrecen', 'cuáles', 'cuale',
+        'cuál', 'cual', 'dónde', 'donde', 'cuándo', 'cuando', 'hacer', 'puedo', 'ir', 'asistir',
+        'plane', 'esta', 'este', 'esto', 'estos', 'gente', 'personas', 'persona',
     );
 
     // Words too common in event and program names to identify one by themselves.
@@ -136,7 +171,7 @@ class SFAF_Chat_Events {
         $all = self::upcoming();
         if ( array() === $all ) {
             return $eventish
-                ? array( 'events' => array(), 'candidates' => array(), 'calendar' => self::calendar_record(), 'note' => 'There are no upcoming events on the calendar right now. Say so plainly, and point to the events calendar.', 'eventish' => true )
+                ? array( 'events' => array(), 'candidates' => array(), 'calendar' => self::calendar_record(), 'note' => 'There are no upcoming events on the calendar right now. Say so plainly, and point to the events calendar.', 'eventish' => true, 'display' => 'none' )
                 : $none;
         }
 
@@ -162,6 +197,7 @@ class SFAF_Chat_Events {
                     'calendar'   => self::calendar_record(),
                     'note'       => 'There are no upcoming events ' . $where_label . ' on the calendar' . ( null !== $window ? ' for ' . $window['label'] : '' ) . '. Say so plainly, and point to the events calendar.',
                     'eventish'   => true,
+                    'display'    => 'none',
                 );
             }
             if ( null !== $window ) {
@@ -175,6 +211,7 @@ class SFAF_Chat_Events {
                         'calendar'   => self::calendar_record(),
                         'note'       => 'There are no events ' . $where_label . ' on the calendar for ' . $window['label'] . '. Say so plainly, and point to the events calendar for other dates.',
                         'eventish'   => true,
+                        'display'    => 'none',
                     );
                 }
             }
@@ -182,24 +219,43 @@ class SFAF_Chat_Events {
 
         $match = self::match( $all, $tokens );
 
+        /*
+         * WITH A DATE NAMED, ONLY A TITLE OR LABEL MAKES A TOPIC (1.37.5). A word the
+         * filler list misses ("Show me events this week") found one event's description
+         * and that one event was the whole answer. A real subject names a title or a
+         * calendar label ("Spanish" is Programa Latino); a word that only turns up in a
+         * description is dropped, and the question is a date question. Only on a
+         * message about events: "Is there yoga on Saturday?" still finds the one class
+         * whose description says yoga.
+         */
+        if ( $eventish && null !== $window && array() !== $match['events'] && 0 === $match['strong'] ) {
+            $match = array( 'events' => array(), 'why' => '', 'hit_names' => array(), 'strong' => 0 );
+        }
+
         // A follow-up ("what time does it start?") names nothing; the subject is
         // earlier in the thread. Only when this message is about events, or names no
         // subject of its own (1.30.0; was "two words or fewer"), so an unrelated new
         // question stays unrelated: with stems, "How do I donate?" after "Where can I
         // get tested?" would otherwise pull in the calendar's testing events.
-        if ( array() === $match['events'] && ( $eventish || array() === self::meaningful( $tokens ) ) ) {
-            $prior = array();
+        // 1.37.5: never when this message names its own date ("What's on this week?"
+        // after "events on Saturday" kept only events with "Saturday" in them), and an
+        // earlier message lends its subject, never its day or date words.
+        if ( null === $window && array() === $match['events'] && ( $eventish || array() === self::meaningful( $tokens ) ) ) {
+            $prior     = array();
+            $prior_raw = array();
             foreach ( array_slice( $user_turns, -2 ) as $t ) {
-                $prior = array_merge( $prior, SFAF_Chat_Core::tokenize( $t ) );
+                $tt        = SFAF_Chat_Core::tokenize( $t );
+                $prior_raw = array_merge( $prior_raw, $tt );
+                $prior     = array_merge( $prior, self::without_date_words( $tt, $t ) );
             }
             $prior = array_values( array_unique( $prior ) );
             if ( array() !== $prior ) {
                 $match = self::match( $all, $prior );
                 if ( array() !== $match['events'] ) {
                     $eventish = true;
-                    if ( null === $window ) {
-                        $window = self::window( $prior );
-                    }
+                    // The earlier message's date still says when ("what time does it
+                    // start?" after "Strut events tomorrow"), as before.
+                    $window = self::window( array_values( array_unique( $prior_raw ) ), implode( ' ', array_slice( $user_turns, -2 ) ) );
                 }
             }
         }
@@ -211,15 +267,69 @@ class SFAF_Chat_Events {
             if ( ! $eventish ) {
                 return $none;
             }
-            if ( array() !== self::content_tokens( $tokens ) ) {
-                return self::candidates( $all, $window );
+            // With no date: the short list for the model to judge. With a date
+            // (1.37.5), an unmatched word is not a topic: the date's events, as a
+            // date question, so a filler word can never empty or shrink the answer.
+            if ( null === $window && array() !== self::content_tokens( $tokens ) ) {
+                return self::candidates( $all, null );
             }
             // "What's coming up?" with no topic: the next events, in order.
             $general = true;
-            $match   = array( 'events' => $all, 'why' => '' );
+            $match   = array( 'events' => $all, 'why' => '', 'hit_names' => array(), 'strong' => 0 );
         }
 
-        $picked = $match['events'];
+        // Soonest first, always (1.37.5; 1.30.0 put title and label matches first).
+        $picked = self::soonest( $match['events'] );
+        $more_note = ' The chat shows at most ' . self::SHOW_MAX . ' and tells the visitor itself how many more there are: never give a number of events, and never say there are more.';
+
+        /*
+         * A DATE AND NO TOPIC (1.37.5): the server decides what is shown. One day: its
+         * events, all shown up to SHOW_MAX. Several days: the exact count and the
+         * calendar, no list; "this weekend" is listed when it holds SHOW_MAX or fewer.
+         * One event is its card. Counted from the calendar for the exact range.
+         */
+        if ( $general && null === $place && null !== $window ) {
+            $in    = self::in_range( $scan, $window['from'], $window['to'] );
+            $total = count( $in );
+            if ( 0 === $total ) {
+                return array(
+                    'events'     => array(),
+                    'candidates' => array(),
+                    'calendar'   => self::calendar_record(),
+                    'note'       => 'There are no events on the calendar for ' . $window['label'] . '. Say so, and point to the events calendar for other dates.',
+                    'display'    => 'none',
+                    'window'     => $window,
+                );
+            }
+            $single = $window['from'] === $window['to'];
+            $list   = 1 === $total
+                || ( 'weekend' === $window['key'] ? $total <= self::SHOW_MAX : $single );
+            if ( ! $list ) {
+                return array(
+                    'events'     => array(),
+                    'candidates' => array(),
+                    'calendar'   => self::calendar_record(),
+                    'note'       => 'There are ' . $total . ' events on the calendar for ' . $window['label'] . ', too many to list. '
+                        . 'The chat answers with that number and the events calendar: write one short sentence saying how many there are and that the calendar has them all. Never name, pick or list any of them.',
+                    'display'    => 'count',
+                    'total'      => $total,
+                    'window'     => $window,
+                );
+            }
+            $records = self::to_occurrences( $in, self::SHOW_MAX );
+            return array(
+                'events'     => $records,
+                'candidates' => array(),
+                'calendar'   => self::calendar_record(),
+                'note'       => 'Not matched to a topic: these are the events on the calendar for ' . $window['label'] . ', soonest first. The chat shows all of them under your answer whatever you pick: put every id in "event_ids" and write one short lead sentence.'
+                    . ( $total > count( $records ) ? $more_note : '' ),
+                'display'    => 'day',
+                'total'      => $total,
+                'window'     => $window,
+                'organizers' => array(),
+                'topics'     => array(),
+            );
+        }
 
         /*
          * A topic matched and no window was named (1.30.0): every matching upcoming
@@ -236,12 +346,16 @@ class SFAF_Chat_Events {
                 'calendar'   => self::calendar_record(),
                 'note'       => 'Matched to the question by ' . $match['why'] . '. '
                     . ( $total > count( $records )
-                        ? 'There are ' . $total . ' matching upcoming events and only the first ' . count( $records ) . ' are listed: list these, then say there are more and point to the events calendar for the rest. '
+                        ? 'There are ' . $total . ' matching upcoming events and only the first ' . count( $records ) . ' are listed. '
                         : 'These are ALL the matching upcoming events. ' )
                     . 'A repeating event is listed once, at its next date, with the dates after it. ' . self::ORDER_NOTE
+                    . ( $total > self::SHOW_MAX ? $more_note : '' )
                     . ( null !== $place ? ' Only events ' . self::PLACES[ $place ]['label'] . ' are listed.' : '' ),
                 'organizers' => self::organizers( $picked, $match ),
                 'topics'     => (array) ( $match['hit_names'] ?? array() ),
+                'display'    => 'topic',
+                'total'      => $total,
+                'window'     => null,
             );
         }
 
@@ -261,6 +375,8 @@ class SFAF_Chat_Events {
                     'note'       => $covered
                         ? 'There are no ' . ( $general ? '' : 'matching ' ) . 'events on the calendar for ' . $window['label'] . '. Say so, and point to the events calendar for other dates.'
                         : 'Point the visitor to the events calendar for ' . $window['label'] . '. Do not name or guess an event, date or time.',
+                    'display'    => 'none',
+                    'window'     => $window,
                 );
             }
         }
@@ -270,19 +386,19 @@ class SFAF_Chat_Events {
         $records = null !== $window
             ? self::to_occurrences( $picked, self::WINDOW_SENT )
             : self::to_records( $picked, ( $general && null === $place ) ? self::GENERAL_SENT : self::MAX_SENT, $all );
-        $more = null !== $window ? count( $picked ) > count( $records ) : self::distinct( $picked ) > count( $records );
+        $total   = null !== $window ? count( $picked ) : self::distinct( $picked );
+        $more    = $total > count( $records );
 
         $place_note = null !== $place ? ' Only events ' . self::PLACES[ $place ]['label'] . ' are listed.' : '';
         $note = $general
             ? 'Not matched to a topic: these are simply the next events on the calendar' . ( null !== $window ? ' for ' . $window['label'] : '' ) . '. Show them all.'
-                . ( $more && ( null !== $window || null !== $place )
-                    ? ' There are more than these: say so and point to the events calendar for the rest.'
-                    : '' )
+                . ( $more && ( null !== $window || null !== $place ) ? $more_note : '' )
             : 'Matched to the question by ' . $match['why'] . '. ' . self::ORDER_NOTE
-                . ( count( $picked ) > self::WINDOW_SENT
-                    ? ' There are ' . count( $picked ) . ' matching dates and only the first ' . self::WINDOW_SENT . ' are listed: list these, then say there are more and point to the events calendar for the rest.'
-                    : '' );
+                . ( $total > self::SHOW_MAX ? $more_note : '' );
 
+        // "What's coming up?" with no topic, place or date keeps 1.32.0: the model's
+        // pick of the next few. A place counts as a topic (1.37.5).
+        $display = ( $general && null === $place ) ? '' : 'topic';
         return array(
             'events'     => $records,
             'candidates' => array(),
@@ -294,11 +410,14 @@ class SFAF_Chat_Events {
                     : array() )
                 : self::organizers( $picked, $match ),
             'topics'     => $general ? array() : (array) ( $match['hit_names'] ?? array() ),
+            'display'    => $display,
+            'total'      => $total,
+            'window'     => $window,
         );
     }
 
     // How a matched list is ordered, for the model (1.30.0).
-    const ORDER_NOTE = 'Order: events whose title or calendar label matched come first, then events that only mention it in their description or location; within each, the closest matches first, then the soonest. List every one, in this order.';
+    const ORDER_NOTE = 'Order: soonest first. Put every one that fits in "event_ids", in this order.';
 
     /**
      * Which dates are one repeating event: the same series AND the same title
@@ -416,7 +535,7 @@ class SFAF_Chat_Events {
         // midnight never serves yesterday's list. Any change to an event clears it
         // (register()), so an edit shows on the next question.
         // Also only for the taxonomies registered now, since a new one adds labels.
-        $day    = wp_date( 'Y-m-d', null, wp_timezone() );
+        $day    = self::now()->format( 'Y-m-d' );
         $taxes  = md5( wp_json_encode( self::taxonomies() ) );
         $cached = get_transient( self::CACHE_KEY );
         if ( is_array( $cached ) && ( $cached['day'] ?? '' ) === $day && ( $cached['taxes'] ?? '' ) === $taxes && is_array( $cached['events'] ?? null ) ) {
@@ -469,14 +588,30 @@ class SFAF_Chat_Events {
         delete_transient( self::CACHE_KEY );
     }
 
-    /** The query itself, uncached. */
-    private static function query_upcoming() {
+    /**
+     * Every listed occurrence in a date range, soonest first (1.37.5): what a count or
+     * a one-day list is made of. From the upcoming list when it reaches past the end
+     * of the range (it stops at MAX_SCAN), else asked of the database for that range
+     * alone, so "next month" is counted exactly however full the calendar is.
+     */
+    private static function in_range( array $scan, $from, $to ) {
+        $last = end( $scan );
+        if ( count( $scan ) < self::MAX_SCAN || ( is_array( $last ) && $last['date'] > $to ) ) {
+            return array_values( array_filter( $scan, function ( $e ) use ( $from, $to ) {
+                return $e['date'] >= $from && $e['date'] <= $to;
+            } ) );
+        }
+        return self::query_upcoming( max( $from, self::now()->format( 'Y-m-d' ) ), $to );
+    }
+
+    /** The query itself, uncached. With $to, that range only and no cap. */
+    private static function query_upcoming( $from = null, $to = null ) {
         $cancel_key  = class_exists( 'SFAF_Cancellation' ) ? SFAF_Cancellation::META : '_uc_cancelled';
         $private_key = class_exists( 'SFAF_Privacy' ) ? SFAF_Privacy::META : '_uc_private';
 
         // The calendar stores dates in the site timezone, so "today" is taken there,
         // exactly as its own listings do.
-        $today = wp_date( 'Y-m-d', null, wp_timezone() );
+        $today = null !== $from ? (string) $from : self::now()->format( 'Y-m-d' );
 
         $absent_or_not = function ( $key ) {
             return array(
@@ -492,17 +627,20 @@ class SFAF_Chat_Events {
             'post_type'           => self::POST_TYPE,
             'post_status'         => 'publish',
             'has_password'        => false,
-            'posts_per_page'      => self::MAX_SCAN,
+            'posts_per_page'      => null !== $to ? -1 : self::MAX_SCAN,
             'no_found_rows'       => true,
             'ignore_sticky_posts' => true,
             'meta_key'            => '_uc_event_date',
             'orderby'             => 'meta_value',
             'order'               => 'ASC',
-            'meta_query'          => array(
-                'relation' => 'AND',
-                array( 'key' => '_uc_event_date', 'value' => $today, 'compare' => '>=', 'type' => 'DATE' ),
-                $absent_or_not( $private_key ),
-                $absent_or_not( $cancel_key ),
+            'meta_query'          => array_merge(
+                array(
+                    'relation' => 'AND',
+                    array( 'key' => '_uc_event_date', 'value' => $today, 'compare' => '>=', 'type' => 'DATE' ),
+                    $absent_or_not( $private_key ),
+                    $absent_or_not( $cancel_key ),
+                ),
+                null !== $to ? array( array( 'key' => '_uc_event_date', 'value' => (string) $to, 'compare' => '<=', 'type' => 'DATE' ) ) : array()
             ),
         ) );
 
@@ -601,7 +739,7 @@ class SFAF_Chat_Events {
      * @return array{events:array,why:string,hit_names:array}
      */
     private static function match( array $all, array $tokens ) {
-        $none  = array( 'events' => array(), 'why' => '', 'hit_names' => array() );
+        $none  = array( 'events' => array(), 'why' => '', 'hit_names' => array(), 'strong' => 0 );
         $words = array_values( array_unique( self::meaningful( $tokens ) ) );
         if ( array() === $words ) {
             return $none;
@@ -723,91 +861,236 @@ class SFAF_Chat_Events {
             'events'    => array_column( $hits, 3 ),
             'why'       => implode( ', ', $why ),
             'hit_names' => $hit_names,
+            // How many matched by title or calendar label (1.37.5). With a date named,
+            // a description or location alone is not a topic: see find().
+            'strong'    => count( array_filter( $hits, function ( $h ) {
+                return 0 === $h[0];
+            } ) ),
         );
+    }
+
+    /**
+     * These events soonest first (1.37.5): date, then start time, as the calendar
+     * lists them. What the chat shows is always in this order.
+     */
+    private static function soonest( array $events ) {
+        usort( $events, function ( $a, $b ) {
+            return array( $a['date'], $a['start'] ?: '99', $a['id'] ) <=> array( $b['date'], $b['start'] ?: '99', $b['id'] );
+        } );
+        return $events;
     }
 
     private static function is_eventish( array $tokens ) {
         return array() !== array_intersect( $tokens, self::EVENT_WORDS );
     }
 
-    /** Tokens that name a subject: not event words, not time words. */
+    /** Tokens that name a subject: not event, time or filler words. */
     private static function content_tokens( array $tokens ) {
-        return array_values( array_diff( $tokens, self::EVENT_WORDS, self::TIME_WORDS ) );
+        return array_values( array_diff( $tokens, self::EVENT_WORDS, self::TIME_WORDS, self::FILLER_WORDS ) );
     }
 
     /** Words in a term name that could identify it. */
     private static function meaningful( array $tokens ) {
-        return array_values( array_diff( $tokens, self::EVENT_WORDS, self::TIME_WORDS, self::GENERIC_WORDS ) );
+        return array_values( array_diff( $tokens, self::EVENT_WORDS, self::TIME_WORDS, self::GENERIC_WORDS, self::FILLER_WORDS ) );
+    }
+
+    /**
+     * Day and date words of a message (1.37.5): week days, months, numbers and the
+     * words of any date range it names. Taken out of an earlier message before its
+     * words are borrowed as a follow-up's subject, so "Saturday" is never a topic.
+     */
+    private static function without_date_words( array $tokens, $text ) {
+        $drop = array();
+        foreach ( self::WEEKDAYS as $names ) {
+            $drop = array_merge( $drop, $names );
+        }
+        foreach ( self::MONTHS as $names ) {
+            $drop = array_merge( $drop, $names );
+        }
+        $w = self::window( $tokens, $text );
+        if ( null !== $w ) {
+            $drop = array_merge( $drop, (array) $w['used'] );
+        }
+        return array_values( array_filter( array_diff( $tokens, $drop ), function ( $t ) {
+            return ! preg_match( '/^\d+(?:st|nd|rd|th)?$/', $t );
+        } ) );
+    }
+
+    /**
+     * Now, in the site's time zone. Tests move it with the sfaf_chat_events_now filter
+     * (a date-time string, site time); live it is the clock.
+     */
+    public static function now() {
+        $tz = wp_timezone();
+        $at = apply_filters( 'sfaf_chat_events_now', '' );
+        if ( is_string( $at ) && '' !== $at ) {
+            try {
+                return new DateTimeImmutable( $at, $tz );
+            } catch ( Exception $e ) {
+                // Fall through to the clock.
+            }
+        }
+        return new DateTimeImmutable( 'now', $tz );
+    }
+
+    /** Whether a test moved the clock: the calendar's own "has ended" reads the real one. */
+    private static function clock_moved() {
+        $at = apply_filters( 'sfaf_chat_events_now', '' );
+        return is_string( $at ) && '' !== $at;
     }
 
     /**
      * A date window named in the question, worked out here so the model never has
-     * to: today, tonight, tomorrow, this week, the weekend, next week, this month,
-     * next month. English and Spanish. null when none is named.
+     * to: today, tonight, tomorrow, this week, the weekend, next week, this week and
+     * next, this month, next month, a week day ("Thursday next week") or a date.
+     * English and Spanish. null when none is named.
      *
-     * @return array{from:string,to:string,label:string}|null
+     * "key" says which kind (1.37.5), for what the chat shows and how it words it:
+     * today, tomorrow, weekend, this_week, next_week, both_weeks, this_month,
+     * next_month, day (a week day or a date).
+     *
+     * @return array{from:string,to:string,label:string,used:string[],key:string}|null
      */
     private static function window( array $tokens, $question = '' ) {
         $has = array_flip( $tokens );
-        $tz  = wp_timezone();
-        $now = new DateTimeImmutable( 'now', $tz );
+        $now = self::now();
         $d   = function ( DateTimeImmutable $x ) {
             return $x->format( 'Y-m-d' );
         };
-        $span = function ( DateTimeImmutable $from, DateTimeImmutable $to, $label, array $used = array() ) use ( $d ) {
-            return array( 'from' => $d( $from ), 'to' => $d( $to ), 'label' => $label, 'used' => $used );
+        $span = function ( DateTimeImmutable $from, DateTimeImmutable $to, $label, $key, array $used = array() ) use ( $d ) {
+            return array( 'from' => $d( $from ), 'to' => $d( $to ), 'label' => $label, 'used' => $used, 'key' => $key );
         };
         $next = isset( $has['next'] ) || isset( $has['próxima'] ) || isset( $has['proxima'] ) || isset( $has['próximo'] ) || isset( $has['proximo'] );
+        $dow  = (int) $now->format( 'N' );   // 1 Mon .. 7 Sun
+        $sunday = 7 === $dow ? $now : $now->modify( 'next sunday' );
 
         // A named date (1.37.0): "December 12", "Dec. 12th", "12 de diciembre", "12/12".
         $named = self::named_date( (string) $question, $now );
         if ( null !== $named ) {
-            return $span( $named['date'], $named['date'], $named['date']->format( 'l, F j' ), $named['used'] );
+            return $span( $named['date'], $named['date'], $named['date']->format( 'l, F j' ), 'day', $named['used'] );
         }
 
         if ( isset( $has['today'] ) || isset( $has['tonight'] ) || isset( $has['hoy'] ) ) {
-            return $span( $now, $now, 'today' );
+            return $span( $now, $now, 'today', 'today' );
         }
         // "mañana" is tomorrow, unless it is "la mañana" / "por la mañana" (the morning).
         if ( isset( $has['tomorrow'] ) || ( ( isset( $has['mañana'] ) || isset( $has['manana'] ) )
             && ! preg_match( '/\b(la|esta|cada)\s+ma[nñ]ana\b/iu', (string) $question ) ) ) {
             $t = $now->modify( '+1 day' );
-            return $span( $t, $t, 'tomorrow' );
+            return $span( $t, $t, 'tomorrow', 'tomorrow' );
         }
+
+        // A week day, found first, so "Thursday next week" is that one day (1.37.5).
+        $weekday = null;
+        foreach ( self::WEEKDAYS as $n => $names ) {
+            foreach ( $names as $w ) {
+                if ( isset( $has[ $w ] ) ) {
+                    $weekday = $n;
+                    break 2;
+                }
+            }
+        }
+        $week = isset( $has['week'] ) || isset( $has['semana'] );
+
         if ( isset( $has['weekend'] ) || ( isset( $has['fin'] ) && isset( $has['semana'] ) ) ) {
-            $dow = (int) $now->format( 'N' );   // 1 Mon .. 7 Sun
             $sat = $dow >= 6 ? $now : $now->modify( 'next saturday' );
             $sun = 7 === $dow ? $now : $sat->modify( '+1 day' );
             // "Next weekend" is ambiguous on a weekday; the coming one is taken.
-            return $span( $sat, $sun, 'the weekend' );
+            return $span( $sat, $sun, 'the weekend', 'weekend' );
         }
-        if ( isset( $has['week'] ) || isset( $has['semana'] ) ) {
-            $dow    = (int) $now->format( 'N' );
-            $sunday = 7 === $dow ? $now : $now->modify( 'next sunday' );
+        if ( null !== $weekday && $week && $next ) {
+            $day = $sunday->modify( '+' . $weekday . ' days' );   // Monday of next week is Sunday + 1
+            return $span( $day, $day, $day->format( 'l, F j' ), 'day', self::WEEKDAYS[ $weekday ] );
+        }
+        // This week and next together (1.37.5): "this week or next week", "the next two weeks".
+        if ( preg_match( '/\bthis\s+week\b.{0,40}\bnext\s+(?:week|one)\b|\bnext\s+week\b.{0,40}\bthis\s+(?:week|one)\b|\bnext\s+(?:two|2)\s+weeks\b|\besta\s+semana\b.{0,40}\bpr[oó]xima\b|\bpr[oó]ximas\s+(?:dos|2)\s+semanas\b/iu', (string) $question ) ) {
+            return $span( $now, $sunday->modify( '+7 days' ), 'this week and next week', 'both_weeks' );
+        }
+        if ( $week && null === $weekday ) {
             if ( $next ) {
-                return $span( $sunday->modify( '+1 day' ), $sunday->modify( '+7 days' ), 'next week' );
+                return $span( $sunday->modify( '+1 day' ), $sunday->modify( '+7 days' ), 'next week', 'next_week' );
             }
-            return $span( $now, $sunday, 'this week' );
+            return $span( $now, $sunday, 'this week', 'this_week' );
         }
         if ( isset( $has['month'] ) || isset( $has['mes'] ) ) {
             if ( $next ) {
                 $first = $now->modify( 'first day of next month' );
-                return $span( $first, $first->modify( 'last day of this month' ), 'next month' );
+                return $span( $first, $first->modify( 'last day of this month' ), 'next month', 'next_month' );
             }
-            return $span( $now, $now->modify( 'last day of this month' ), 'this month' );
+            return $span( $now, $now->modify( 'last day of this month' ), 'this month', 'this_month' );
         }
         // A day of the week (1.37.0): "on Friday", "this Saturday", "el viernes". The
         // coming one, today included; "next Friday" is ambiguous and taken the same way.
-        foreach ( self::WEEKDAYS as $n => $names ) {
-            foreach ( $names as $w ) {
-                if ( isset( $has[ $w ] ) ) {
-                    $dow = (int) $now->format( 'N' );
-                    $day = $dow === $n ? $now : $now->modify( 'next ' . self::WEEKDAYS[ $n ][0] );
-                    return $span( $day, $day, $day->format( 'l, F j' ), $names );
-                }
-            }
+        if ( null !== $weekday ) {
+            $day = $dow === $weekday ? $now : $now->modify( 'next ' . self::WEEKDAYS[ $weekday ][0] );
+            return $span( $day, $day, $day->format( 'l, F j' ), 'day', self::WEEKDAYS[ $weekday ] );
         }
         return null;
+    }
+
+    /**
+     * The window as words in a sentence (1.37.5): "next week", "on Saturday,
+     * December 12"; Spanish "la próxima semana", "el sábado, 12 de diciembre"
+     * (REVIEW:spanish). '' without a window.
+     */
+    public static function range_words( $window, $lang = 'en' ) {
+        if ( ! is_array( $window ) ) {
+            return '';
+        }
+        $es    = 'es' === $lang;
+        $words = array(
+            'today'      => array( 'today', 'hoy' ),
+            'tomorrow'   => array( 'tomorrow', 'mañana' ),
+            'weekend'    => array( 'this weekend', 'este fin de semana' ),
+            'this_week'  => array( 'this week', 'esta semana' ),
+            'next_week'  => array( 'next week', 'la próxima semana' ),
+            'both_weeks' => array( 'this week and next week', 'esta semana y la próxima' ),
+            'this_month' => array( 'this month', 'este mes' ),
+            'next_month' => array( 'next month', 'el próximo mes' ),
+        );
+        $key = (string) ( $window['key'] ?? '' );
+        if ( isset( $words[ $key ] ) ) {
+            return $words[ $key ][ $es ? 1 : 0 ];
+        }
+        $day = self::day_label( (string) $window['from'], $es ? 'es' : 'en' );
+        return $es ? 'el ' . $day : 'on ' . $day;
+    }
+
+    /**
+     * The count reply (1.37.5): "We have 24 events coming up next week. You can find
+     * them all on our events calendar." Spanish REVIEW:spanish.
+     */
+    public static function count_text( $n, $window, $lang = 'en' ) {
+        $n = (int) $n;
+        if ( 'es' === $lang ) {
+            return 'Tenemos ' . $n . ' eventos ' . self::range_words( $window, 'es' ) . '. Puedes verlos todos en nuestro calendario de eventos.';
+        }
+        return 'We have ' . $n . ' events coming up ' . self::range_words( $window, 'en' ) . '. You can find them all on our events calendar.';
+    }
+
+    /**
+     * The line after a list that stops at SHOW_MAX (1.37.5). One day: "There are 6
+     * more events that day." A topic: "There are 3 more coming up" plus the range
+     * when one was named. Spanish REVIEW:spanish.
+     */
+    public static function more_text( $more, $display, $window, $lang = 'en' ) {
+        $more = (int) $more;
+        if ( $more < 1 ) {
+            return '';
+        }
+        $es  = 'es' === $lang;
+        $one = 1 === $more;
+        if ( 'day' === $display ) {
+            if ( $es ) {
+                return $one ? 'Hay 1 evento más ese día.' : 'Hay ' . $more . ' eventos más ese día.';
+            }
+            return $one ? 'There is 1 more event that day.' : 'There are ' . $more . ' more events that day.';
+        }
+        $range = self::range_words( $window, $es ? 'es' : 'en' );
+        if ( $es ) {
+            return ( $one ? 'Hay 1 evento más' : 'Hay ' . $more . ' eventos más' ) . ( '' !== $range ? ' ' . $range : ' próximamente' ) . '.';
+        }
+        return ( $one ? 'There is 1 more coming up' : 'There are ' . $more . ' more coming up' ) . ( '' !== $range ? ' ' . $range : '' ) . '.';
     }
 
     // Day names as tokenize() leaves them (it folds a trailing s on longer words, so
@@ -1169,8 +1452,8 @@ class SFAF_Chat_Events {
         }
         if ( $relative ) {
             $tz    = wp_timezone();
-            $today = wp_date( 'Y-m-d', null, $tz );
-            $tmrw  = ( new DateTimeImmutable( 'now', $tz ) )->modify( '+1 day' )->format( 'Y-m-d' );
+            $today = self::now()->format( 'Y-m-d' );
+            $tmrw  = self::now()->modify( '+1 day' )->format( 'Y-m-d' );
             if ( $date === $today ) {
                 $out = ( 'es' === $lang ? 'Hoy, ' : 'Today, ' ) . $out;
             } elseif ( $date === $tmrw ) {
@@ -1279,7 +1562,7 @@ class SFAF_Chat_Events {
 
     /** Over already today? Only the calendar knows its own end rules. */
     private static function has_ended( $id ) {
-        return function_exists( 'sfaf_event_has_ended' ) && sfaf_event_has_ended( $id );
+        return ! self::clock_moved() && function_exists( 'sfaf_event_has_ended' ) && sfaf_event_has_ended( $id );
     }
 
     private static function description( $id ) {
@@ -1333,8 +1616,8 @@ class SFAF_Chat_Events {
 
         if ( $relative ) {
             $tz    = wp_timezone();
-            $today = wp_date( 'Y-m-d', null, $tz );
-            $tmrw  = ( new DateTimeImmutable( 'now', $tz ) )->modify( '+1 day' )->format( 'Y-m-d' );
+            $today = self::now()->format( 'Y-m-d' );
+            $tmrw  = self::now()->modify( '+1 day' )->format( 'Y-m-d' );
             if ( $date === $today ) {
                 $out = 'Today, ' . $out;
             } elseif ( $date === $tmrw ) {
