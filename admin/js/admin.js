@@ -107,6 +107,38 @@
       var site = form.querySelector('[name="font_mode"][value="site"]').checked;
       setVar('font', site ? 'inherit' : (form.elements.font.value.trim() || 'inherit'));
       form.elements.font.readOnly = site;
+
+      // Name, logo and launcher icon (1.37.6). The logo shows only for an https address.
+      var title = form.elements.title ? (form.elements.title.value.trim() || 'Ask SFAF') : '';
+      Array.prototype.forEach.call(preview.querySelectorAll('.p-title'), function (n) { n.textContent = title; });
+      var logo = form.elements.logo ? form.elements.logo.value.trim() : '';
+      var okLogo = /^https:\/\/[^\s"<>]+$/i.test(logo);
+      Array.prototype.forEach.call(preview.querySelectorAll('.p-logo, .p-icon img'), function (img) {
+        if (okLogo) img.src = logo;
+        else img.removeAttribute('src');
+      });
+      var headLogo = preview.querySelector('.p-logo');
+      if (headLogo) headLogo.hidden = !okLogo;
+      var icon = preview.querySelector('.p-icon');
+      if (icon && form.elements.icon) icon.setAttribute('data-icon', form.elements.icon.value === 'logo' && !okLogo ? 'bubble' : form.elements.icon.value);
+    }
+
+    // The logo from the Media Library, when WordPress offers it on this screen.
+    var pick = document.getElementById('sfaf-logo-pick');
+    if (pick && window.wp && wp.media && form.elements.logo) {
+      var frame = null;
+      pick.addEventListener('click', function () {
+        if (!frame) {
+          frame = wp.media({ title: 'Choose a logo', library: { type: 'image' }, multiple: false });
+          frame.on('select', function () {
+            var a = frame.state().get('selection').first();
+            if (a) { form.elements.logo.value = a.get('url'); refresh(); }
+          });
+        }
+        frame.open();
+      });
+    } else if (pick) {
+      pick.hidden = true;
     }
 
     // The swatch and the hex box stay the same color, whichever is used.
@@ -360,7 +392,28 @@
     });
   }
 
+  /* =============================== PROFILES =============================== */
+
+  // A profile's script tag, copied with one press (1.37.6).
+  function initCopy() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-copy]'), function (btn) {
+      btn.addEventListener('click', function () {
+        var input = document.getElementById(btn.getAttribute('data-copy'));
+        if (!input) return;
+        input.select();
+        var done = function () { btn.textContent = 'Copied'; setTimeout(function () { btn.textContent = 'Copy'; }, 2000); };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(input.value).then(done, function () { document.execCommand('copy'); done(); });
+        } else {
+          document.execCommand('copy');
+          done();
+        }
+      });
+    });
+  }
+
   initAppearance();
+  initCopy();
   initQuestions();
   initTeams();
   initReport();

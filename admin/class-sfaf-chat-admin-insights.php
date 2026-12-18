@@ -303,11 +303,19 @@ class SFAF_Chat_Admin_Insights {
             $team = '';
         }
 
-        $r     = SFAF_Chat_Stats::report( $from, $to, $team );
-        $log   = self::log_counts( SFAF_Chat_Log::between( $from, $to, $team ) );
+        // One profile, or all of them (1.37.6). Rows from before 1.37.6 count as the default's.
+        $profiles = SFAF_Chat_Profiles::all();
+        $profile  = isset( $_GET['profile'] ) ? sanitize_key( wp_unslash( $_GET['profile'] ) ) : '';
+        if ( ! isset( $profiles[ $profile ] ) ) {
+            $profile = '';
+        }
+
+        $r     = SFAF_Chat_Stats::report( $from, $to, $team, $profile );
+        $log   = self::log_counts( SFAF_Chat_Log::between( $from, $to, $team, $profile ) );
         $acted = array_sum( $r['actions'] );
         $by    = '' === $team ? 'team' : 'subject';
         $scope = '' === $team ? 'All teams' : $team;
+        $scope_profile = '' === $profile ? 'All profiles' : $profiles[ $profile ]['name'];
 
         $log_from = $now->modify( '-' . ( SFAF_Chat_Log::RETENTION_DAYS - 1 ) . ' days' )->format( 'Y-m-d' );
         $presets  = array(
@@ -337,6 +345,14 @@ class SFAF_Chat_Admin_Insights {
 
             <form class="sfaf-report-controls" method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>">
                 <input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE ); ?>">
+                <label>Profile
+                    <select name="profile" id="sfaf-report-profile">
+                        <option value="">All profiles</option>
+                        <?php foreach ( $profiles as $slug => $p ) : ?>
+                            <option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $profile, $slug ); ?>><?php echo esc_html( $p['name'] ); ?></option>
+                        <?php endforeach; ?>
+                    </select>
+                </label>
                 <label>Team
                     <select name="team" id="sfaf-report-team">
                         <option value="">All teams</option>
@@ -350,7 +366,7 @@ class SFAF_Chat_Admin_Insights {
                 <button type="submit" class="button">Show</button>
                 <span class="sfaf-report-presets">
                     <?php foreach ( $presets as $label => $range ) : ?>
-                        <a href="<?php echo esc_url( add_query_arg( array( 'page' => self::PAGE, 'team' => $team, 'from' => $range[0], 'to' => $range[1] ), admin_url( 'admin.php' ) ) ); ?>"<?php echo ( $range[0] === $from && $range[1] === $to ) ? ' aria-current="true"' : ''; ?>><?php echo esc_html( $label ); ?></a>
+                        <a href="<?php echo esc_url( add_query_arg( array( 'page' => self::PAGE, 'profile' => $profile, 'team' => $team, 'from' => $range[0], 'to' => $range[1] ), admin_url( 'admin.php' ) ) ); ?>"<?php echo ( $range[0] === $from && $range[1] === $to ) ? ' aria-current="true"' : ''; ?>><?php echo esc_html( $label ); ?></a>
                     <?php endforeach; ?>
                 </span>
                 <button type="button" class="button button-primary sfaf-report-print" data-print>Print / Save as PDF</button>
@@ -366,6 +382,7 @@ class SFAF_Chat_Admin_Insights {
                     <p class="sfaf-report-kicker"><span>SFAF website chat</span></p>
                     <h2>Chat insights: <?php echo esc_html( $scope ); ?></h2>
                     <p class="sfaf-report-range"><?php echo esc_html( self::pretty( $from ) . ' to ' . self::pretty( $to ) ); ?></p>
+                    <p class="sfaf-report-profile">Profile: <?php echo esc_html( $scope_profile ); ?></p>
                 </header>
 
                 <?php /* The lead number, then three smaller ones. .sfaf-tile-n marks every number, in reading order. */ ?>

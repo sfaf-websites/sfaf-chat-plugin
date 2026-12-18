@@ -21,12 +21,30 @@ class SFAF_Chat_Appearance {
 
     const OPTION = 'sfaf_chat_appearance';
 
+    /**
+     * The option for the profile in use (1.37.6): OPTION itself for the default
+     * profile, OPTION__slug for another. See SFAF_Chat_Profiles.
+     */
+    public static function option() {
+        return SFAF_Chat_Profiles::option( self::OPTION );
+    }
+
     /** WCAG AA for body text. */
     const AA = 4.5;
 
     const RADIUS_MAX = 24;
     const OFFSET_MAX = 400;
     const GAP_MAX    = 100;
+
+    const DEFAULT_TITLE = 'Ask SFAF';
+    const MAX_TITLE     = 40;
+    const MAX_LOGO_URL  = 500;
+    // The launcher's icon: the question bubble, the logo, or none.
+    const ICONS = array(
+        'bubble' => 'Question bubble',
+        'logo'   => 'The logo',
+        'none'   => 'No icon',
+    );
 
     const DEFAULT_FONT = 'Geologica,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif';
 
@@ -63,6 +81,11 @@ class SFAF_Chat_Appearance {
             $out[ $key ] = $color[1];
         }
         return array_merge( $out, array(
+            // The chat's name on the launcher and in the header, its logo and the
+            // launcher's icon (1.37.6, per profile). The default is the SFAF chat.
+            'title'     => self::DEFAULT_TITLE,
+            'logo'      => '',
+            'icon'      => 'bubble',
             'radius'    => 0,
             'font_mode' => 'custom',
             'font'      => self::DEFAULT_FONT,
@@ -75,16 +98,16 @@ class SFAF_Chat_Appearance {
     }
 
     public static function all() {
-        $stored = get_option( self::OPTION, array() );
+        $stored = get_option( self::option(), array() );
         return array_merge( self::defaults(), is_array( $stored ) ? $stored : array() );
     }
 
     public static function save( array $values ) {
-        update_option( self::OPTION, $values, false );
+        update_option( self::option(), $values, false );
     }
 
     public static function reset() {
-        delete_option( self::OPTION );
+        delete_option( self::option() );
     }
 
     /* ============================== VALIDATION ============================ */
@@ -122,8 +145,28 @@ class SFAF_Chat_Appearance {
             $font = self::DEFAULT_FONT;
         }
 
+        // The name, logo and launcher icon (1.37.6). Plain text; the logo an https
+        // address only. The logo as the launcher's icon needs a logo.
+        $title = trim( mb_substr( SFAF_Chat_Core::no_em_dash( sanitize_text_field( (string) ( $input['title'] ?? '' ) ) ), 0, self::MAX_TITLE ) );
+        if ( '' === $title ) {
+            $title = self::DEFAULT_TITLE;
+        }
+        $logo = self::clean_logo( $input['logo'] ?? '' );
+        if ( '' === $logo && '' !== trim( (string) ( $input['logo'] ?? '' ) ) ) {
+            $errors[] = 'The logo must be a full https:// address of an image, so it was left out.';
+        }
+        $icon = (string) ( $input['icon'] ?? 'bubble' );
+        $icon = isset( self::ICONS[ $icon ] ) ? $icon : 'bubble';
+        if ( 'logo' === $icon && '' === $logo ) {
+            $errors[] = 'The launcher can show the logo only when there is one, so it shows the question bubble.';
+            $icon     = 'bubble';
+        }
+
         return array(
             'values' => array_merge( $values, array(
+                'title'     => $title,
+                'logo'      => $logo,
+                'icon'      => $icon,
                 'radius'    => self::clamp( $input['radius'] ?? 0, self::RADIUS_MAX ),
                 'font_mode' => 'site' === ( $input['font_mode'] ?? '' ) ? 'site' : 'custom',
                 'font'      => mb_substr( $font, 0, 200 ),
@@ -135,6 +178,16 @@ class SFAF_Chat_Appearance {
             ) ),
             'errors' => $errors,
         );
+    }
+
+    /** An https image address, or ''. Staff-written, shown as given (like an alert's link). */
+    public static function clean_logo( $url ) {
+        $url = trim( (string) $url );
+        if ( '' === $url || strlen( $url ) > self::MAX_LOGO_URL ) {
+            return '';
+        }
+        $clean = esc_url_raw( $url, array( 'https' ) );
+        return preg_match( '#^https://[a-z0-9.-]+\.[a-z]{2,}(?::\d+)?/#i', $clean ) ? $clean : '';
     }
 
     /* =============================== CONTRAST ============================= */
@@ -210,6 +263,25 @@ class SFAF_Chat_Appearance {
             'radius'        => (int) $v['radius'] . 'px',
             'font'          => 'site' === $v['font_mode'] ? 'inherit' : $v['font'],
         ) );
+    }
+
+    /**
+     * The chat's name, logo and launcher icon (1.37.6), for sfafChatConfig. The
+     * default profile, unsaved, is "Ask SFAF" with the question bubble, as before.
+     */
+    public static function brand() {
+        $v    = self::all();
+        $logo = self::clean_logo( $v['logo'] ?? '' );
+        $icon = isset( self::ICONS[ (string) ( $v['icon'] ?? '' ) ] ) ? (string) $v['icon'] : 'bubble';
+        if ( 'logo' === $icon && '' === $logo ) {
+            $icon = 'bubble';
+        }
+        $title = trim( (string) ( $v['title'] ?? '' ) );
+        return array(
+            'title' => '' !== $title ? $title : self::DEFAULT_TITLE,
+            'logo'  => $logo,
+            'icon'  => $icon,
+        );
     }
 
     /** What widget.js receives in sfafChatConfig.theme. */

@@ -36,11 +36,26 @@
   var CONFIG = window.sfafChatConfig || {};
 
   // Absolute: the widget runs on sfaf.org but the endpoint is on resources.sfaf.org.
+  // A profile other than the default (1.37.6) adds ?profile= to the ask address; every
+  // route keeps it, so the server applies that profile's settings to each call.
   var PROXY_URL = CONFIG.proxy || 'https://resources.sfaf.org/wp-json/sfaf-chat/v1/ask';
-  var STARTERS_URL = PROXY_URL.replace(/\/ask$/, '/starters');
-  var CONTACT_URL = PROXY_URL.replace(/\/ask$/, '/contact');
-  var TRACK_URL = PROXY_URL.replace(/\/ask$/, '/track');
-  var SPEAK_URL = PROXY_URL.replace(/\/ask$/, '/speak');
+  function routeUrl(name) {
+    return PROXY_URL.replace(/\/ask(?=$|[?#])/, '/' + name);
+  }
+  var STARTERS_URL = routeUrl('starters');
+  var CONTACT_URL = routeUrl('contact');
+  var TRACK_URL = routeUrl('track');
+  var SPEAK_URL = routeUrl('speak');
+
+  // The profile's name and features. Absent on the default, which keeps 1.37.5's look.
+  // The default is '' even when its config names it, so its conversations keep their keys.
+  var PROFILE = (typeof CONFIG.profile === 'string' && CONFIG.profile !== 'default' && /^[a-z][a-z0-9-]{1,29}$/.test(CONFIG.profile)) ? CONFIG.profile : '';
+  var BRAND = CONFIG.brand || {};
+  var CHAT_TITLE = (typeof BRAND.title === 'string' && BRAND.title.trim()) ? BRAND.title.trim() : 'Ask SFAF';
+  var LOGO = (typeof BRAND.logo === 'string' && /^https:\/\/[^\s"'<>]+$/i.test(BRAND.logo)) ? BRAND.logo : '';
+  var ICON = BRAND.icon === 'logo' && LOGO ? 'logo' : (BRAND.icon === 'none' ? 'none' : 'bubble');
+  var READ_ALOUD = CONFIG.readAloud !== false;
+  var APPOINTMENTS = CONFIG.appointments !== false;
   // Google's voice must answer this soon, or the browser's voice reads instead.
   var SPEAK_TIMEOUT_MS = 15000;
 
@@ -205,6 +220,11 @@
     '#sfaf-chat .sfaf-header .sfaf-qmark{flex:none;width:30px;height:30px;overflow:visible;margin:0 4px 0 -2px;pointer-events:none;}',
     '#sfaf-chat:not(.sfaf-open) .sfaf-header .sfaf-qmark,#sfaf-chat .sfaf-header .sfaf-qmark.sfaf-qmark-still{animation:none;}',
     '#sfaf-chat.sfaf-docked .sfaf-header .sfaf-qmark{width:26px;height:26px;margin-right:2px;}',
+    // A profile's logo (1.37.6): in the header where the bubble was, and on the launcher.
+    '#sfaf-chat .sfaf-headlogo{flex:none;width:30px;height:30px;object-fit:contain;margin:0 6px 0 0;pointer-events:none;}',
+    '#sfaf-chat.sfaf-docked .sfaf-headlogo{width:26px;height:26px;}',
+    '#sfaf-chat .sfaf-launcher .sfaf-launcher-logo{position:absolute;left:12px;top:50%;width:24px;height:24px;margin-top:-12px;object-fit:contain;pointer-events:none;}',
+    '#sfaf-chat .sfaf-launcher.sfaf-noicon{padding-left:14px;}',
     '#sfaf-chat.sfaf-open .sfaf-launcher{display:none;}',
 
     // Overlay
@@ -712,8 +732,17 @@
   launcher.type = 'button';
   launcher.setAttribute('aria-haspopup', 'dialog');
   launcher.setAttribute('aria-expanded', 'false');
-  launcher.appendChild(questionBubble(true));
-  launcher.appendChild(el('span', null, 'Ask SFAF'));
+  if (ICON === 'bubble') {
+    launcher.appendChild(questionBubble(true));
+  } else if (ICON === 'logo') {
+    var launcherLogo = el('img', 'sfaf-launcher-logo');
+    launcherLogo.src = LOGO;
+    launcherLogo.alt = '';
+    launcher.appendChild(launcherLogo);
+  } else {
+    launcher.classList.add('sfaf-noicon');
+  }
+  launcher.appendChild(el('span', null, CHAT_TITLE));
 
   var overlay = el('div', 'sfaf-overlay');
 
@@ -724,19 +753,27 @@
   panel.tabIndex = -1;
 
   var header = el('div', 'sfaf-header');
-  var title = el('h2', 'sfaf-title', 'Ask SFAF');
+  var title = el('h2', 'sfaf-title', CHAT_TITLE);
   title.id = 'sfaf-chat-title';
   var closeBtn = el('button', 'sfaf-close');
   closeBtn.type = 'button';
   closeBtn.appendChild(svg(ICON_CLOSE));
   var headMark = questionBubble(false);
   headMark.classList.add('sfaf-headmark');
-  header.appendChild(headMark);
+  if (LOGO) {
+    // A profile's logo takes the bubble's place in the header (1.37.6).
+    var headLogo = el('img', 'sfaf-headlogo');
+    headLogo.src = LOGO;
+    headLogo.alt = '';
+    header.appendChild(headLogo);
+  } else {
+    header.appendChild(headMark);
+  }
   header.appendChild(title);
 
   // No voice of either kind, no control: there is nothing to offer.
   var readBtn = null;
-  if (canSpeak || cloudVoice) {
+  if (READ_ALOUD && (canSpeak || cloudVoice)) {
     readBtn = el('button', 'sfaf-read');
     readBtn.type = 'button';
     readBtn.title = 'Read answers aloud. Press again to stop.';
@@ -1045,7 +1082,10 @@
   function inline(node, text) {
     var parts = String(text).split(APPT_RE);
     for (var i = 0; i < parts.length; i++) {
-      if (i % 2 === 1) node.appendChild(apptLink(parts[i]));
+      if (i % 2 === 1) {
+        // A profile without the chooser (1.37.6): the server already takes these out.
+        if (APPOINTMENTS) node.appendChild(apptLink(parts[i]));
+      }
       else if (parts[i]) inlineText(node, parts[i]);
     }
   }
@@ -2120,8 +2160,10 @@
    * new page the conversation is restored silently, never by popping the centered panel:
    * docked comes back docked, everything else minimized at the launcher.
    */
-  var STORE_THREAD = 'sfaf-chat-thread';
-  var STORE_UI = 'sfaf-chat-ui';
+  // A profile's conversation is its own (1.37.6): another profile in another tab, or on
+  // another page of the same site, never sees it. The default keeps 1.37.5's keys.
+  var STORE_THREAD = 'sfaf-chat-thread' + (PROFILE ? '-' + PROFILE : '');
+  var STORE_UI = 'sfaf-chat-ui' + (PROFILE ? '-' + PROFILE : '');
   var uiState = 'minimized';
   var lastOpen = 'centered';   // what the launcher brings back
 

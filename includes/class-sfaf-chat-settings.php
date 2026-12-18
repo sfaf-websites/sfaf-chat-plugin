@@ -108,6 +108,10 @@ class SFAF_Chat_Settings {
      * when nothing is saved. Plain text; the widget renders it with textContent.
      */
     public static function welcome() {
+        // Another profile's welcome is its own (1.37.6); the default's is here.
+        if ( ! SFAF_Chat_Profiles::is_default() ) {
+            return SFAF_Chat_Profiles::welcome();
+        }
         $text = trim( (string) self::get( 'welcome' ) );
         return '' !== $text ? $text : self::DEFAULT_WELCOME;
     }

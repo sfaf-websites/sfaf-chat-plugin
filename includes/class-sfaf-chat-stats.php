@@ -72,6 +72,7 @@ class SFAF_Chat_Stats {
   gap varchar(16) DEFAULT NULL,
   conv tinyint(1) NOT NULL DEFAULT 0,
   log_id bigint(20) unsigned DEFAULT NULL,
+  profile varchar(40) DEFAULT NULL,
   PRIMARY KEY  (id),
   KEY ts (ts),
   KEY log_id (log_id)
@@ -186,7 +187,7 @@ class SFAF_Chat_Stats {
     }
 
     /** A live question, after the model has judged it. Silent on failure. */
-    public static function record_question( $team, $sub, $gap, $first, $log_id, $ts = null ) {
+    public static function record_question( $team, $sub, $gap, $first, $log_id, $ts = null, $profile = null ) {
         return self::insert( array(
             'ts'     => $ts ?: gmdate( 'Y-m-d H:i:s' ),
             'kind'   => 'question',
@@ -195,6 +196,8 @@ class SFAF_Chat_Stats {
             'gap'    => isset( self::GAPS[ (string) $gap ] ) ? $gap : null,
             'conv'   => $first ? 1 : 0,
             'log_id' => $log_id ? (int) $log_id : null,
+            // Which chat (1.37.6): the profile in use, or the logged question's.
+            'profile' => null !== $profile ? (string) $profile : SFAF_Chat_Profiles::current_slug(),
         ) );
     }
 
@@ -221,6 +224,7 @@ class SFAF_Chat_Stats {
             'team'  => $team,
             'sub'   => $sub,
             'conv'  => ( $first && null !== $team ) ? 1 : 0,
+            'profile' => SFAF_Chat_Profiles::current_slug(),
         ) );
     }
 
@@ -284,7 +288,7 @@ class SFAF_Chat_Stats {
         $stats = self::table();
         $since = (string) get_option( self::SINCE_OPTION, '1970-01-01 00:00:00' );
         $rows  = $wpdb->get_results( $wpdb->prepare(
-            "SELECT l.id, l.ts, l.question, l.answer, l.flag, l.in_scope FROM $log l WHERE l.ts >= %s AND l.question IS NOT NULL AND l.question <> ''
+            "SELECT l.id, l.ts, l.question, l.answer, l.flag, l.in_scope, l.profile FROM $log l WHERE l.ts >= %s AND l.question IS NOT NULL AND l.question <> ''
              AND ( l.flag IS NULL OR l.flag NOT IN ('api_error','parse_error') )
              AND NOT EXISTS ( SELECT 1 FROM $stats s WHERE s.log_id = l.id ) ORDER BY l.id ASC LIMIT %d",
             $since, self::BATCH
@@ -302,7 +306,7 @@ class SFAF_Chat_Stats {
             $team = self::team( $got['report_team'] ?? '' );
             $sub  = self::label( $team, $got['subcategory'] ?? '' );
             $gap  = self::gap( $r['flag'], null === $r['in_scope'] || 1 === (int) $r['in_scope'], false !== ( $got['answered_well'] ?? true ) );
-            self::record_question( $team, $sub, $gap, false, (int) $r['id'], (string) $r['ts'] );
+            self::record_question( $team, $sub, $gap, false, (int) $r['id'], (string) $r['ts'], '' !== (string) ( $r['profile'] ?? '' ) ? (string) $r['profile'] : SFAF_Chat_Profiles::DEFAULT_SLUG );
         }
         $left = self::pending_counts()[0];
         return array( 'done' => 0 === $left, 'left' => $left, 'error' => '' );
@@ -402,7 +406,7 @@ class SFAF_Chat_Stats {
      * Everything the report shows for a range (Y-m-d, Pacific, inclusive) and a team
      * ('' for all teams). Counts only.
      */
-    public static function report( $from, $to, $team = '' ) {
+    public static function report( $from, $to, $team = '', $profile = '' ) {
         global $wpdb;
         $tz    = SFAF_Chat_Core::timezone();
         $utc   = new DateTimeZone( 'UTC' );
@@ -413,6 +417,12 @@ class SFAF_Chat_Stats {
         $where = $wpdb->prepare( 'ts >= %s AND ts < %s', $start, $end );
         if ( '' !== $team ) {
             $where .= $wpdb->prepare( ' AND team = %s', $team );
+        }
+        // One profile (1.37.6). Rows from before 1.37.6 have none: they were the default's.
+        if ( '' !== (string) $profile ) {
+            $where .= SFAF_Chat_Profiles::DEFAULT_SLUG === $profile
+                ? " AND ( profile IS NULL OR profile = 'default' )"
+                : $wpdb->prepare( ' AND profile = %s', (string) $profile );
         }
         // Overall views group by team, a team's view by its labels.
         $group = '' === $team ? 'team' : 'sub';

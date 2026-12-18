@@ -23,13 +23,14 @@ class SFAF_Chat_Admin_Appearance {
     }
 
     private function back() {
-        wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE ) );
+        wp_safe_redirect( $this->admin->page_url( self::PAGE ) );
         exit;
     }
 
     public function save() {
         $this->admin->gate();
         check_admin_referer( self::SAVE_ACTION );
+        $this->admin->screen_profile();   // this profile's look (1.37.6)
 
         $result = SFAF_Chat_Appearance::from_input( wp_unslash( $_POST ) );
         SFAF_Chat_Appearance::save( $result['values'] );
@@ -47,6 +48,7 @@ class SFAF_Chat_Admin_Appearance {
     public function reset() {
         $this->admin->gate();
         check_admin_referer( self::RESET_ACTION );
+        $this->admin->screen_profile();
 
         SFAF_Chat_Appearance::reset();
         $this->admin->stash_notice( array( 'Appearance reset to the SFAF brand defaults.' ), 'success' );
@@ -77,7 +79,7 @@ class SFAF_Chat_Admin_Appearance {
         ?>
         <div class="sfaf-chat-preview" id="sfaf-chat-preview" style="<?php echo esc_attr( $style ); ?>" aria-hidden="true">
             <div class="p-panel">
-                <div class="p-header"><span>Ask SFAF</span><span class="p-read">Read aloud</span></div>
+                <div class="p-header"><img class="p-logo" alt="" src="<?php echo esc_url( (string) $values['logo'] ); ?>"<?php echo '' === (string) $values['logo'] ? ' hidden' : ''; ?>><span class="p-title"><?php echo esc_html( (string) $values['title'] ); ?></span><span class="p-read">Read aloud</span></div>
                 <div class="p-log">
                     <div class="p-bubble p-bot">Hi! What are you looking for?</div>
                     <div class="p-chip">How do I get PrEP?</div>
@@ -88,13 +90,14 @@ class SFAF_Chat_Admin_Appearance {
                 <div class="p-form"><span class="p-input">Type your question</span><span class="p-send">&rarr;</span></div>
                 <div class="p-foot">Automated assistant, not medical advice</div>
             </div>
-            <div class="p-dock"><span class="p-launcher">Ask SFAF</span><span class="p-weglot">English</span></div>
+            <div class="p-dock"><span class="p-launcher"><span class="p-icon" data-icon="<?php echo esc_attr( (string) $values['icon'] ); ?>"><img alt="" src="<?php echo esc_url( (string) $values['logo'] ); ?>"></span><span class="p-title"><?php echo esc_html( (string) $values['title'] ); ?></span></span><span class="p-weglot">English</span></div>
         </div>
         <?php
     }
 
     public function render() {
         $this->admin->gate();
+        $this->admin->screen_profile();
 
         $v      = SFAF_Chat_Appearance::all();
         $groups = array();
@@ -106,12 +109,37 @@ class SFAF_Chat_Admin_Appearance {
         <div class="wrap sfaf-chat-admin">
             <h1>Appearance</h1>
             <?php $this->admin->tabs( self::PAGE ); ?>
+            <?php $this->admin->profile_switcher( self::PAGE ); ?>
             <?php $this->admin->show_notice(); ?>
 
             <div class="sfaf-chat-split">
                 <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="sfaf-chat-appearance" autocomplete="off">
                     <input type="hidden" name="action" value="<?php echo esc_attr( self::SAVE_ACTION ); ?>">
                     <?php wp_nonce_field( self::SAVE_ACTION ); ?>
+                    <?php $this->admin->profile_field(); ?>
+
+                    <h2>Name and logo</h2>
+                    <table class="form-table" role="presentation">
+                        <tr>
+                            <th scope="row"><label for="sfaf-title">Title</label></th>
+                            <td><input type="text" id="sfaf-title" name="title" class="regular-text" maxlength="<?php echo (int) SFAF_Chat_Appearance::MAX_TITLE; ?>" value="<?php echo esc_attr( (string) $v['title'] ); ?>" data-preview-title>
+                                <p class="description">On the launcher and at the top of the chat, for example “Ask CTZ”. Default: “<?php echo esc_html( SFAF_Chat_Appearance::DEFAULT_TITLE ); ?>”.</p></td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><label for="sfaf-logo">Logo</label></th>
+                            <td><input type="url" id="sfaf-logo" name="logo" class="large-text code" maxlength="<?php echo (int) SFAF_Chat_Appearance::MAX_LOGO_URL; ?>" value="<?php echo esc_attr( (string) $v['logo'] ); ?>" placeholder="https://" data-preview-logo>
+                                <p><button type="button" class="button" id="sfaf-logo-pick">Choose from the Media Library</button></p>
+                                <p class="description">Optional. An https:// image address; a square image works best. Shown at the top of the chat, left of the title, in place of the question bubble.</p></td>
+                        </tr>
+                        <tr>
+                            <th scope="row"><label for="sfaf-icon">Launcher icon</label></th>
+                            <td><select id="sfaf-icon" name="icon" data-preview-icon>
+                                    <?php foreach ( SFAF_Chat_Appearance::ICONS as $key => $label ) : ?>
+                                        <option value="<?php echo esc_attr( $key ); ?>" <?php selected( $v['icon'], $key ); ?>><?php echo esc_html( $label ); ?></option>
+                                    <?php endforeach; ?>
+                                </select></td>
+                        </tr>
+                    </table>
 
                     <h2>Colors</h2>
                     <?php foreach ( $groups as $name => $colors ) : ?>
@@ -196,6 +224,7 @@ class SFAF_Chat_Admin_Appearance {
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" onsubmit="return confirm('Reset every appearance setting to the SFAF brand defaults?');">
                         <input type="hidden" name="action" value="<?php echo esc_attr( self::RESET_ACTION ); ?>">
                         <?php wp_nonce_field( self::RESET_ACTION ); ?>
+                        <?php $this->admin->profile_field(); ?>
                         <?php submit_button( 'Reset to brand defaults', 'secondary', 'reset', false ); ?>
                     </form>
                 </div>

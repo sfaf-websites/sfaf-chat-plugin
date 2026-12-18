@@ -33,6 +33,11 @@
  * STORED: option sfaf_chat_prompt_cache, not autoloaded: the cache's name (an id at
  * Google), model, signature, expiry and the last error (time and HTTP status). Never
  * the key, never any text.
+ *
+ * ONE CACHE PER PROFILE (1.37.6). Each profile's stable part differs (its knowledge,
+ * its rules, its contact section), so each has its own cache, option, lock and
+ * cooldown: the default's under the names above, another's with "__slug" added
+ * (SFAF_Chat_Profiles::option()). Saving a profile resets its cache (reset()).
  */
 if ( ! defined( 'ABSPATH' ) ) exit;
 
@@ -55,13 +60,45 @@ class SFAF_Chat_Prompt_Cache {
     const CREATE_TIMEOUT = 15;
     const EXTEND_TIMEOUT = 3;
 
+    /** This profile's option, lock and cooldown names (1.37.6). */
+    public static function option( $slug = null ) {
+        return SFAF_Chat_Profiles::option( self::OPTION, $slug );
+    }
+
+    private static function lock_key() {
+        return SFAF_Chat_Profiles::option( self::LOCK );
+    }
+
+    private static function cooldown_key() {
+        return SFAF_Chat_Profiles::option( self::COOLDOWN_KEY );
+    }
+
+    /**
+     * Start this profile's cache again (1.37.6): its settings changed, or it was deleted.
+     * The cache at Google is deleted without waiting; the next question makes a new one.
+     */
+    public static function reset( $slug ) {
+        $name = SFAF_Chat_Profiles::option( self::OPTION, $slug );
+        $s    = get_option( $name, array() );
+        if ( is_array( $s ) && ! empty( $s['name'] ) ) {
+            $key = trim( (string) SFAF_Chat_Credentials::get( 'api_key' ) );
+            if ( '' !== $key ) {
+                $api_base = rtrim( (string) apply_filters( 'sfaf_chat_api_base', 'https://generativelanguage.googleapis.com/v1beta' ), '/' );
+                self::delete_remote( $api_base, $key, (string) $s['name'] );
+            }
+            unset( $s['name'], $s['sig'], $s['expires'] );
+            update_option( $name, $s, false );
+        }
+        delete_transient( SFAF_Chat_Profiles::option( self::COOLDOWN_KEY, $slug ) );
+    }
+
     /** Whether the General screen asks for it. Default on. */
     public static function wanted() {
         return 'implicit' !== SFAF_Chat_Settings::get( 'prompt_cache' );
     }
 
     public static function state() {
-        $s = get_option( self::OPTION, array() );
+        $s = get_option( self::option(), array() );
         return is_array( $s ) ? $s : array();
     }
 
@@ -92,29 +129,29 @@ class SFAF_Chat_Prompt_Cache {
             return array( 'name' => (string) $s['name'], 'created' => false );
         }
 
-        if ( get_transient( self::COOLDOWN_KEY ) || get_transient( self::LOCK ) ) {
+        if ( get_transient( self::cooldown_key() ) || get_transient( self::lock_key() ) ) {
             return $none;   // a failure is cooling down, or another question is creating it
         }
-        set_transient( self::LOCK, 1, self::LOCK_SECONDS );
+        set_transient( self::lock_key(), 1, self::LOCK_SECONDS );
 
         $reply = wp_remote_post( $api_base . '/cachedContents', array(
             'timeout' => self::CREATE_TIMEOUT,
             'headers' => array( 'Content-Type' => 'application/json', 'x-goog-api-key' => $key ),
             'body'    => wp_json_encode( array(
                 'model'             => 'models/' . $model,
-                'displayName'       => 'sfaf-chat',
+                'displayName'       => SFAF_Chat_Profiles::is_default() ? 'sfaf-chat' : 'sfaf-chat-' . SFAF_Chat_Profiles::current_slug(),
                 'systemInstruction' => array( 'parts' => array( array( 'text' => $text ) ) ),
                 'ttl'               => self::TTL . 's',
             ) ),
         ) );
-        delete_transient( self::LOCK );
+        delete_transient( self::lock_key() );
 
         $http = is_wp_error( $reply ) ? 0 : (int) wp_remote_retrieve_response_code( $reply );
         $body = 200 === $http ? json_decode( (string) wp_remote_retrieve_body( $reply ), true ) : null;
         $name = is_array( $body ) && is_string( $body['name'] ?? null ) && 0 === strpos( $body['name'], 'cachedContents/' ) ? $body['name'] : '';
         if ( '' === $name ) {
-            set_transient( self::COOLDOWN_KEY, 1, self::COOLDOWN );
-            update_option( self::OPTION, array_merge( $s, array( 'error' => array( 'at' => $now, 'http' => $http, 'what' => 'create' ) ) ), false );
+            set_transient( self::cooldown_key(), 1, self::COOLDOWN );
+            update_option( self::option(), array_merge( $s, array( 'error' => array( 'at' => $now, 'http' => $http, 'what' => 'create' ) ) ), false );
             return $none;
         }
 
@@ -122,7 +159,7 @@ class SFAF_Chat_Prompt_Cache {
         if ( ! empty( $s['name'] ) && $s['name'] !== $name ) {
             self::delete_remote( $api_base, $key, (string) $s['name'] );
         }
-        update_option( self::OPTION, array(
+        update_option( self::option(), array(
             'name'    => $name,
             'model'   => $model,
             'sig'     => $sig,
@@ -151,7 +188,7 @@ class SFAF_Chat_Prompt_Cache {
         if ( ! is_wp_error( $reply ) && 200 === (int) wp_remote_retrieve_response_code( $reply ) ) {
             $body         = json_decode( (string) wp_remote_retrieve_body( $reply ), true );
             $s['expires'] = self::expiry( $body, time() );
-            update_option( self::OPTION, $s, false );
+            update_option( self::option(), $s, false );
         }
     }
 
@@ -174,7 +211,7 @@ class SFAF_Chat_Prompt_Cache {
         $s = self::state();
         unset( $s['name'], $s['sig'], $s['expires'] );
         $s['error'] = array( 'at' => time(), 'http' => (int) $http, 'what' => 'use' );
-        update_option( self::OPTION, $s, false );
+        update_option( self::option(), $s, false );
     }
 
     /**

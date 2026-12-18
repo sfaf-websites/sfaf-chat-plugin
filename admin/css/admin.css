@@ -26,6 +26,17 @@
 .sfaf-chat-group legend { font-weight: 600; padding: 0 6px; }
 .sfaf-chat-stack { display: block; margin: 0 0 8px; }
 .sfaf-chat-stack-label { font-weight: 600; margin: 10px 0 6px; }
+.sfaf-chat-indent { margin-left: 24px; }
+
+/* Profiles (1.37.6): the switcher on per-profile screens, the list, the script tag. */
+.sfaf-chat-profile-switch { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 12px 0; padding: 10px 12px; background: #fff; border-left: 4px solid #FFD900; }
+.sfaf-chat-profile-switch label { font-weight: 600; }
+.sfaf-chat-embed { display: flex; gap: 6px; align-items: center; }
+.sfaf-chat-embed input { min-width: 0; flex: 1; font-size: 12px; }
+.sfaf-chat-profile-list td { vertical-align: middle; }
+.sfaf-chat-profile-actions { white-space: nowrap; }
+.sfaf-chat-profiles .button-link.sfaf-chat-delete { color: #b32d2e; }
+.sfaf-report-profile { margin: 4px 0 0; font-size: 13px; color: var(--r-muted); }
 
 /* Appearance */
 .sfaf-chat-split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 32px; max-width: 1180px; align-items: start; }
@@ -55,6 +66,14 @@
 .sfaf-chat-preview .p-input { flex: 1; color: var(--p-muted); border: 1px solid var(--p-border); border-radius: var(--p-radius); padding: 5px 8px; }
 .sfaf-chat-preview .p-send { background: var(--p-accent); color: var(--p-on-accent); border-radius: var(--p-radius); padding: 5px 10px; font-weight: 700; }
 .sfaf-chat-preview .p-foot { color: var(--p-muted); font-size: 11px; text-align: center; padding: 0 12px 8px; }
+.sfaf-chat-preview .p-logo { width: 22px; height: 22px; object-fit: contain; margin-right: 8px; }
+.sfaf-chat-preview .p-header .p-title { flex: 1; }
+.sfaf-chat-preview .p-launcher { display: inline-flex; align-items: center; gap: 6px; }
+.sfaf-chat-preview .p-icon { width: 16px; height: 16px; display: inline-block; }
+.sfaf-chat-preview .p-icon[data-icon="bubble"] { background: var(--p-accent); border-radius: 50% 50% 50% 0; }
+.sfaf-chat-preview .p-icon img { display: none; width: 16px; height: 16px; object-fit: contain; }
+.sfaf-chat-preview .p-icon[data-icon="logo"] img { display: block; }
+.sfaf-chat-preview .p-icon[data-icon="none"] { display: none; }
 .sfaf-chat-preview .p-dock { display: flex; justify-content: flex-end; gap: 6px; margin-top: 12px; }
 .sfaf-chat-preview .p-launcher { background: var(--p-dark); color: var(--p-on-dark); border-left: 3px solid var(--p-accent); border-radius: var(--p-radius); padding: 5px 10px; font-size: 12px; font-weight: 600; }
 .sfaf-chat-preview .p-weglot { background: #fff; color: #000; border: 1px solid #e0e0e0; padding: 5px 16px; font-size: 12px; }

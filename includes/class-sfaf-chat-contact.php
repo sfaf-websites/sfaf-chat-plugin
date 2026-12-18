@@ -134,7 +134,32 @@ class SFAF_Chat_Contact {
     /** Ready to offer: on, a token, and somewhere to send by default. */
     public static function ready() {
         $c = self::config();
-        return ! empty( $c['enabled'] ) && SFAF_Chat_Credentials::has( 'postmark_token' ) && array() !== self::recipients( (array) $c['default_emails'] );
+        return ! empty( $c['enabled'] ) && SFAF_Chat_Credentials::has( 'postmark_token' ) && array() !== self::recipients( (array) $c['default_emails'] )
+            // and the profile in use offers it (1.37.6): no button, no prompt section, no send.
+            && SFAF_Chat_Profiles::feature( 'contact' );
+    }
+
+    /**
+     * The teams the model may route to in the profile in use (1.37.6): all of them, or
+     * none when the profile sends everything to its default team. The report's teams
+     * stay teams_for_model(), whatever the profile.
+     */
+    public static function teams_for_profile() {
+        return 'default' === SFAF_Chat_Profiles::current()['contact_route'] ? array() : self::teams_for_model();
+    }
+
+    /** A configured team by name (any case): the route, or null. */
+    private static function route_named( $name ) {
+        $want = strtolower( trim( (string) $name ) );
+        if ( '' === $want ) {
+            return null;
+        }
+        foreach ( (array) self::config()['routes'] as $r ) {
+            if ( strtolower( trim( (string) ( $r['team'] ?? '' ) ) ) === $want ) {
+                return $r;
+            }
+        }
+        return null;
     }
 
     /** "Stonewall Project" and "Stonewall Project team" both read "Stonewall Project team". */
@@ -202,6 +227,21 @@ class SFAF_Chat_Contact {
         $c        = self::config();
         $routes   = (array) $c['routes'];
         $fallback = self::recipients( (array) $c['default_emails'] );
+
+        // THE PROFILE IN USE (1.37.6). Its default team, when it names one, comes before
+        // the Contact screen's default; "default team only" skips the model's choice and
+        // the page patterns. The default profile names none, which changes nothing.
+        $p    = SFAF_Chat_Profiles::current();
+        $mine = self::route_named( $p['contact_team'] );
+        if ( 'default' === $p['contact_route'] ) {
+            $model_team = '';
+            $page       = '';
+        }
+        if ( null !== $mine && '' === trim( (string) $model_team ) ) {
+            $to = self::recipients( (array) ( $mine['emails'] ?? array() ) );
+            return array( (string) $mine['team'], array() !== $to ? $to : $fallback, true );
+        }
+
         $want     = strtolower( trim( (string) $model_team ) );
         if ( '' !== $want ) {
             foreach ( $routes as $r ) {

@@ -112,11 +112,13 @@ class SFAF_Chat_Closures {
      * @param string  $question The live message.
      * @param array[] $alerts   SFAF_Chat_Alerts::active()
      */
-    public static function status_section( $question, array $alerts ) {
-        $closures  = self::upcoming();
+    public static function status_section( $question, array $alerts, $with_closures = true ) {
+        // A profile can leave SFAF's closures out (1.37.6): then only its alerts count.
+        $show      = $with_closures && self::available();
+        $closures  = $show ? self::upcoming() : array();
         $asks_open = array() !== array_intersect( SFAF_Chat_Core::tokenize( $question ), self::OPEN_WORDS );
 
-        if ( array() === $alerts && array() === $closures && ! ( $asks_open && self::available() ) ) {
+        if ( array() === $alerts && array() === $closures && ! ( $asks_open && $show ) ) {
             return '';
         }
 
@@ -134,7 +136,7 @@ class SFAF_Chat_Closures {
             }
         }
 
-        if ( self::available() ) {
+        if ( $show ) {
             $today_rows    = array_values( array_filter( $closures, function ( $c ) { return $c['today']; } ) );
             $tomorrow_rows = array_values( array_filter( $closures, function ( $c ) { return $c['tomorrow']; } ) );
 

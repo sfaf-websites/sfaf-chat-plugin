@@ -156,7 +156,7 @@ class SFAF_Chat_Pinned {
         }
 
         foreach ( self::all() as $pin ) {
-            if ( empty( $pin['enabled'] ) || self::excluded( $pin, $normalized ) ) {
+            if ( empty( $pin['enabled'] ) || ! self::for_profile( $pin ) || self::excluded( $pin, $normalized ) ) {
                 continue;
             }
             foreach ( preg_split( '/\R/u', (string) ( $pin['triggers'] ?? '' ) ) as $line ) {
@@ -171,6 +171,15 @@ class SFAF_Chat_Pinned {
             }
         }
         return null;
+    }
+
+    /**
+     * Is this pin used in the profile in use (1.37.6)? A pin's "profiles" lists the
+     * profiles it is for; none listed (every pin saved before 1.37.6) means all.
+     */
+    public static function for_profile( array $pin, $slug = null ) {
+        $only = array_values( array_filter( array_map( 'strval', (array) ( $pin['profiles'] ?? array() ) ), 'strlen' ) );
+        return array() === $only || in_array( null === $slug ? SFAF_Chat_Profiles::current_slug() : (string) $slug, $only, true );
     }
 
     /**
@@ -236,9 +245,23 @@ class SFAF_Chat_Pinned {
             $link_id  = '';
         }
 
+        // Profiles (1.37.6): "all" or the ones ticked; an unknown name is dropped.
+        $profiles = array();
+        if ( 'some' === ( $input['profiles_mode'] ?? 'all' ) ) {
+            foreach ( (array) ( $input['profiles'] ?? array() ) as $slug ) {
+                if ( SFAF_Chat_Profiles::exists( (string) $slug ) ) {
+                    $profiles[] = (string) $slug;
+                }
+            }
+            if ( array() === $profiles ) {
+                $errors[] = 'Choose at least one profile, or "All profiles".';
+            }
+        }
+
         return array(
             'pin'    => array(
                 'id'       => sanitize_key( (string) ( $input['id'] ?? '' ) ),
+                'profiles' => array_values( array_unique( $profiles ) ),
                 'label'    => $label,
                 'triggers' => $triggers,
                 'exclude'  => trim( sanitize_text_field( (string) ( $input['exclude'] ?? '' ) ) ),

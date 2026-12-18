@@ -28,6 +28,14 @@ class SFAF_Chat_Starters {
 
     const OPTION = 'sfaf_chat_starters';
 
+    /**
+     * The option for the profile in use (1.37.6): OPTION itself for the default
+     * profile, OPTION__slug for another. See SFAF_Chat_Profiles.
+     */
+    public static function option() {
+        return SFAF_Chat_Profiles::option( self::OPTION );
+    }
+
     const MIN_QUESTIONS    = 2;
     const MAX_SHOWN        = 3;
     const MAX_QUESTION_LEN = 200;
@@ -71,12 +79,12 @@ class SFAF_Chat_Starters {
     }
 
     public static function config() {
-        $stored = get_option( self::OPTION );
+        $stored = get_option( self::option() );
         return apply_filters( 'sfaf_chat_starter_config', is_array( $stored ) ? $stored : self::defaults() );
     }
 
     public static function save( array $config ) {
-        update_option( self::OPTION, $config, false );
+        update_option( self::option(), $config, false );
     }
 
     /* ============================== FROM THE FORM ========================= */

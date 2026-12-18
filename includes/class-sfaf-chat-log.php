@@ -70,6 +70,7 @@ class SFAF_Chat_Log {
   tok_out int(10) unsigned DEFAULT NULL,
   thinking varchar(16) DEFAULT NULL,
   cache varchar(12) DEFAULT NULL,
+  profile varchar(40) DEFAULT NULL,
   PRIMARY KEY  (id),
   KEY ts (ts)
 ) $charset;" );
@@ -83,7 +84,7 @@ class SFAF_Chat_Log {
 
     /**
      * @param array $entry topic, in_scope, flag, link, pin, http, model, attempts, question, answer, page,
-     *                     and the speed columns (TIMING_COLS, thinking).
+     *                     and the speed columns (TIMING_COLS, thinking). The profile is the one in use.
      * @return int The new row's id, or 0 when it wasn't written.
      */
     public static function write( array $entry ) {
@@ -115,6 +116,8 @@ class SFAF_Chat_Log {
         $row['thinking'] = isset( $entry['thinking'] ) && is_string( $entry['thinking'] ) ? substr( $entry['thinking'], 0, 16 ) : null;
         // How the stable part went (1.37.4): explicit, created, implicit or fallback.
         $row['cache']    = isset( $entry['cache'] ) && is_string( $entry['cache'] ) ? substr( $entry['cache'], 0, 12 ) : null;
+        // Which chat it was (1.37.6): the profile's slug, never anything about the visitor.
+        $row['profile']  = SFAF_Chat_Profiles::current_slug();
 
         $suppress = $wpdb->suppress_errors( true );
         $wpdb->insert( self::table(), $row );
@@ -149,20 +152,27 @@ class SFAF_Chat_Log {
      * With a team, only the questions the insights report sorted to it (through the stats
      * row's log_id), so errors, which the report never counts, drop out.
      */
-    public static function between( $from, $to, $team = '' ) {
+    public static function between( $from, $to, $team = '', $profile = '' ) {
         global $wpdb;
         $tz    = SFAF_Chat_Core::timezone();
         $utc   = new DateTimeZone( 'UTC' );
         $start = ( new DateTimeImmutable( $from . ' 00:00:00', $tz ) )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
         $end   = ( new DateTimeImmutable( $to . ' 00:00:00', $tz ) )->modify( '+1 day' )->setTimezone( $utc )->format( 'Y-m-d H:i:s' );
         $table = self::table();
-        $cols  = 'l.id, l.ts, l.topic, l.in_scope, l.flag, l.link, l.pin, l.http, l.model, l.attempts, l.question, l.answer, l.page, l.ms_total, l.ms_gemini, l.tok_in, l.tok_cached, l.tok_think, l.tok_out, l.thinking, l.cache';
+        $cols  = 'l.id, l.ts, l.topic, l.in_scope, l.flag, l.link, l.pin, l.http, l.model, l.attempts, l.question, l.answer, l.page, l.ms_total, l.ms_gemini, l.tok_in, l.tok_cached, l.tok_think, l.tok_out, l.thinking, l.cache, l.profile';
+        // One profile (1.37.6). Rows logged before 1.37.6 have none: they were the default's.
+        $only  = '';
+        if ( '' !== (string) $profile ) {
+            $only = SFAF_Chat_Profiles::DEFAULT_SLUG === $profile
+                ? " AND ( l.profile IS NULL OR l.profile = 'default' )"
+                : $wpdb->prepare( ' AND l.profile = %s', (string) $profile );
+        }
         if ( '' === (string) $team ) {
-            $sql = $wpdb->prepare( "SELECT $cols FROM $table l WHERE l.ts >= %s AND l.ts < %s ORDER BY l.ts ASC, l.id ASC", $start, $end );
+            $sql = $wpdb->prepare( "SELECT $cols FROM $table l WHERE l.ts >= %s AND l.ts < %s$only ORDER BY l.ts ASC, l.id ASC", $start, $end );
         } else {
             $stats = SFAF_Chat_Stats::table();
             $sql   = $wpdb->prepare(
-                "SELECT DISTINCT $cols FROM $table l INNER JOIN $stats s ON s.log_id = l.id AND s.kind = 'question' WHERE l.ts >= %s AND l.ts < %s AND s.team = %s ORDER BY l.ts ASC, l.id ASC",
+                "SELECT DISTINCT $cols FROM $table l INNER JOIN $stats s ON s.log_id = l.id AND s.kind = 'question' WHERE l.ts >= %s AND l.ts < %s AND s.team = %s$only ORDER BY l.ts ASC, l.id ASC",
                 $start, $end, (string) $team
             );
         }

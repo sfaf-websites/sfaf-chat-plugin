@@ -32,11 +32,11 @@ class SFAF_Chat_Admin_Messages {
 
     /** Back to the screen, or to the edit form for $edit. */
     private function back( $edit = '' ) {
-        $args = array( 'page' => self::PAGE );
+        $args = array();
         if ( '' !== $edit ) {
             $args['edit'] = $edit;
         }
-        wp_safe_redirect( add_query_arg( $args, admin_url( 'admin.php' ) ) . ( '' !== $edit ? '#sfaf-chat-alert-form' : '' ) );
+        wp_safe_redirect( $this->admin->page_url( self::PAGE, $args ) . ( '' !== $edit ? '#sfaf-chat-alert-form' : '' ) );
         exit;
     }
 
@@ -44,9 +44,10 @@ class SFAF_Chat_Admin_Messages {
         $this->admin->gate();
         check_admin_referer( self::WELCOME_ACTION );
 
+        $slug = $this->admin->screen_profile();   // this profile's welcome (1.37.6)
         $post = wp_unslash( $_POST );
         $text = ! empty( $post['reset'] ) ? '' : SFAF_Chat_Settings::clean_welcome( $post['welcome'] ?? '' );
-        SFAF_Chat_Settings::update( array( 'welcome' => $text ) );
+        SFAF_Chat_Profiles::save_welcome( $slug, $text );
 
         $this->admin->stash_notice( array( '' === $text ? 'Welcome message set to the default.' : 'Welcome message saved. Pages with the chat show it within 5 minutes.' ), 'success' );
         $this->back();
@@ -55,6 +56,7 @@ class SFAF_Chat_Admin_Messages {
     public function save_alert() {
         $this->admin->gate();
         check_admin_referer( self::ALERT_ACTION );
+        $this->admin->screen_profile();   // this profile's alerts (1.37.6)
 
         // The text exactly as typed (only WordPress's slashes undone), never cleaned.
         $post = wp_unslash( $_POST );
@@ -74,6 +76,7 @@ class SFAF_Chat_Admin_Messages {
     public function migrate_alerts() {
         $this->admin->gate();
         check_admin_referer( self::MIGRATE_ACTION );
+        $this->admin->screen_profile();
         $n = SFAF_Chat_Alerts::migrate();
         $this->admin->stash_notice( array( 0 === $n ? 'There were no older alerts to change.' : sprintf( '%d older %s now one day only. None was deleted.', $n, 1 === $n ? 'alert is' : 'alerts are' ) ), 'success' );
         $this->back();
@@ -82,6 +85,7 @@ class SFAF_Chat_Admin_Messages {
     public function delete_alert() {
         $this->admin->gate();
         check_admin_referer( self::DELETE_ACTION );
+        $this->admin->screen_profile();
 
         $id = sanitize_text_field( wp_unslash( $_POST['id'] ?? '' ) );
         SFAF_Chat_Alerts::delete( $id )
@@ -92,8 +96,9 @@ class SFAF_Chat_Admin_Messages {
 
     public function render() {
         $this->admin->gate();
+        $this->admin->screen_profile();
 
-        $saved   = trim( (string) SFAF_Chat_Settings::get( 'welcome' ) );
+        $saved   = trim( SFAF_Chat_Profiles::is_default() ? (string) SFAF_Chat_Settings::get( 'welcome' ) : (string) SFAF_Chat_Profiles::current()['welcome'] );
         $alerts  = SFAF_Chat_Alerts::all();
         $today   = SFAF_Chat_Alerts::today();
         $labels  = array( 'active' => 'Showing now', 'scheduled' => 'Scheduled', 'ended' => 'Ended' );
@@ -108,11 +113,12 @@ class SFAF_Chat_Admin_Messages {
             }
         }
         $form = $editing ?: array( 'id' => '', 'text' => '', 'start' => '', 'end' => '', 'url' => '', 'link_text' => '' );
-        $page_url = admin_url( 'admin.php?page=' . self::PAGE );
+        $page_url = $this->admin->page_url( self::PAGE );
         ?>
         <div class="wrap sfaf-chat-admin">
             <h1>Welcome &amp; Alerts</h1>
             <?php $this->admin->tabs( self::PAGE ); ?>
+            <?php $this->admin->profile_switcher( self::PAGE ); ?>
             <?php $this->admin->show_notice(); ?>
 
             <h2>Welcome message</h2>
@@ -120,6 +126,7 @@ class SFAF_Chat_Admin_Messages {
             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                 <input type="hidden" name="action" value="<?php echo esc_attr( self::WELCOME_ACTION ); ?>">
                 <?php wp_nonce_field( self::WELCOME_ACTION ); ?>
+                <?php $this->admin->profile_field(); ?>
                 <textarea id="sfaf-chat-welcome" name="welcome" rows="3" class="large-text" maxlength="<?php echo (int) SFAF_Chat_Settings::MAX_WELCOME; ?>" aria-describedby="sfaf-chat-welcome-help"><?php echo esc_textarea( '' !== $saved ? $saved : SFAF_Chat_Settings::DEFAULT_WELCOME ); ?></textarea>
                 <p class="description" id="sfaf-chat-welcome-help">Default: “<?php echo esc_html( SFAF_Chat_Settings::DEFAULT_WELCOME ); ?>” Pages with the chat show a change within 5 minutes.</p>
                 <p>
@@ -146,6 +153,7 @@ class SFAF_Chat_Admin_Messages {
                     <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>">
                         <input type="hidden" name="action" value="<?php echo esc_attr( self::MIGRATE_ACTION ); ?>">
                         <?php wp_nonce_field( self::MIGRATE_ACTION ); ?>
+                        <?php $this->admin->profile_field(); ?>
                         <p><button type="submit" class="button">Apply the one-day rule to these</button>
                             <span class="description">Nothing is deleted, now or by the automatic cleanup. You can edit or delete each one yourself.</span></p>
                     </form>
@@ -170,6 +178,7 @@ class SFAF_Chat_Admin_Messages {
                                         <input type="hidden" name="action" value="<?php echo esc_attr( self::DELETE_ACTION ); ?>">
                                         <input type="hidden" name="id" value="<?php echo esc_attr( $a['id'] ); ?>">
                                         <?php wp_nonce_field( self::DELETE_ACTION ); ?>
+                                        <?php $this->admin->profile_field(); ?>
                                         <button type="submit" class="button-link button-link-delete">Delete</button>
                                     </form>
                                 </td>
@@ -189,6 +198,7 @@ class SFAF_Chat_Admin_Messages {
                 <input type="hidden" name="action" value="<?php echo esc_attr( self::ALERT_ACTION ); ?>">
                 <input type="hidden" name="id" value="<?php echo esc_attr( $form['id'] ); ?>">
                 <?php wp_nonce_field( self::ALERT_ACTION ); ?>
+                <?php $this->admin->profile_field(); ?>
                 <table class="form-table" role="presentation">
                     <tr>
                         <th scope="row"><label for="sfaf-chat-alert-text">Alert</label></th>
@@ -225,6 +235,9 @@ class SFAF_Chat_Admin_Messages {
             </form>
 
             <h2>Closures from the SFAF Calendar</h2>
+            <?php if ( ! SFAF_Chat_Profiles::feature( 'closures' ) ) : ?>
+                <p><strong>This profile doesn't use SFAF closures.</strong> You can change that on the Profiles screen.</p>
+            <?php endif; ?>
             <?php if ( ! SFAF_Chat_Closures::available() ) : ?>
                 <p>The SFAF Calendar isn't active on this site, so the assistant can't see closures.</p>
             <?php else : $closures = SFAF_Chat_Closures::upcoming(); ?>

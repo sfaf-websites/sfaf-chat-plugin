@@ -3,7 +3,7 @@ Contributors: sfaf
 Requires at least: 6.0
 Tested up to: 7.0
 Requires PHP: 7.4
-Stable tag: 1.37.5
+Stable tag: 1.37.6
 License: GPLv2 or later
 
 The San Francisco AIDS Foundation website assistant.
@@ -32,6 +32,36 @@ Later releases appear on the Plugins screen as a normal update. To check at once
 use the Check for updates link in the plugin's row.
 
 == Changelog ==
+
+= 1.37.6 =
+* Chat profiles: separate chats for other sites and programs (Cycle to Zero first) from
+  this one plugin, on a new Profiles screen: list, Add (a copy of the default), Edit,
+  Duplicate and Delete. The sfaf.org chat is the Default profile, unchanged, and the
+  script tag already on sfaf.org keeps loading it. Each other profile has a name, a
+  short name for its script tag, and the tag ready to copy; an unknown short name loads
+  the Default.
+* Each profile has its own look (colors with the contrast check, title such as "Ask
+  CTZ", logo, launcher icon, with the live preview), welcome message, starter questions
+  and alerts (choose the profile at the top of those screens), and whether it hears
+  about SFAF closures.
+* Knowledge per profile: which indexed sites, page addresses to include or leave out,
+  whether to use the SFAF knowledge base, and a box for facts of its own.
+* Questions outside a profile: "Point to sfaf.org" (a brief reply and a link to
+  sfaf.org) or "Only cover this program" (a brief reply naming what the chat covers).
+* Events per profile: chosen calendar categories, all, or none.
+* Features per profile: Donate (with its own link), the contact form (a default team,
+  and whether the chat may send to other teams), the appointment chooser, Read aloud.
+* Pinned answers have a Profiles field (all by default); a pin is used only in the
+  chats it is for.
+* Allowed sites per profile: the chat answers only on the sites listed for it, checked
+  by the server on every route and in CORS. The Default keeps today's sites.
+* The same for every profile, and not editable: crisis replies, urgent exposure,
+  personal health questions, link safety, never referring to sources, the chat's voice,
+  privacy and logging.
+* Each profile has its own prompt cache, made again when its settings change; its own
+  conversation in the browser; and its replies' Read aloud and contact routing stay
+  with it. Log and report rows record the profile (never a visitor); Insights has a
+  profile filter, "All profiles" by default, and the printed report names it.
 
 = 1.37.5 =
 * Events: what a date question shows is now decided by the chat, not the model. One day

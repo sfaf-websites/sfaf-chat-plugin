@@ -34,6 +34,7 @@ class SFAF_Chat_Admin {
     private $indexing;
     private $contact;
     private $insights;
+    private $profiles;
 
     public function register() {
         $this->appearance = new SFAF_Chat_Admin_Appearance( $this );
@@ -45,6 +46,8 @@ class SFAF_Chat_Admin {
         $this->contact->register();
         $this->insights   = new SFAF_Chat_Admin_Insights( $this );
         $this->insights->register();
+        $this->profiles   = new SFAF_Chat_Admin_Profiles( $this );
+        $this->profiles->register();
         $this->appearance->register();
         $this->questions->register();
         $this->messages->register();
@@ -73,6 +76,7 @@ class SFAF_Chat_Admin {
         add_submenu_page( self::MENU, 'Special Instructions', 'Special Instructions', self::CAP, self::SPECIAL_PAGE, array( $this, 'render_special' ) );
         add_submenu_page( self::MENU, 'Pinned Answers', 'Pinned Answers', self::CAP, self::PINS_PAGE, array( $this, 'render_pins' ) );
         add_submenu_page( self::MENU, 'SFAF Chat Insights', 'Insights', self::CAP, SFAF_Chat_Admin_Insights::PAGE, array( $this->insights, 'render' ) );
+        add_submenu_page( self::MENU, 'Chat Profiles', 'Profiles', self::CAP, SFAF_Chat_Admin_Profiles::PAGE, array( $this->profiles, 'render' ) );
     }
 
     public function assets( $hook ) {
@@ -83,7 +87,10 @@ class SFAF_Chat_Admin {
 
         $is_appearance = false !== strpos( (string) $hook, SFAF_Chat_Admin_Appearance::PAGE );
         $is_general = 'toplevel_page_' . self::MENU === (string) $hook;
-        if ( $is_general || $is_appearance || false !== strpos( (string) $hook, SFAF_Chat_Admin_Questions::PAGE ) || false !== strpos( (string) $hook, SFAF_Chat_Admin_Contact::PAGE ) || false !== strpos( (string) $hook, SFAF_Chat_Admin_Insights::PAGE ) ) {
+        if ( $is_appearance ) {
+            wp_enqueue_media();   // the logo's "Choose from the Media Library" (1.37.6)
+        }
+        if ( $is_general || $is_appearance || false !== strpos( (string) $hook, SFAF_Chat_Admin_Questions::PAGE ) || false !== strpos( (string) $hook, SFAF_Chat_Admin_Contact::PAGE ) || false !== strpos( (string) $hook, SFAF_Chat_Admin_Insights::PAGE ) || false !== strpos( (string) $hook, SFAF_Chat_Admin_Profiles::PAGE ) ) {
             wp_enqueue_script( 'sfaf-chat-admin', SFAF_CHAT_URL . 'admin/js/admin.js', array(), SFAF_CHAT_VERSION, true );
             wp_add_inline_script( 'sfaf-chat-admin', 'window.sfafChatAdmin=' . wp_json_encode( array( 'pairs' => SFAF_Chat_Appearance::PAIRS ) ) . ';', 'before' );
         }
@@ -101,6 +108,7 @@ class SFAF_Chat_Admin {
             self::SPECIAL_PAGE               => 'Special Instructions',
             self::PINS_PAGE                  => 'Pinned Answers',
             SFAF_Chat_Admin_Insights::PAGE   => 'Insights',
+            SFAF_Chat_Admin_Profiles::PAGE   => 'Profiles',
         );
         echo '<nav class="nav-tab-wrapper sfaf-chat-tabs" aria-label="SFAF Chat sections">';
         foreach ( $tabs as $slug => $label ) {
@@ -118,6 +126,50 @@ class SFAF_Chat_Admin {
     public function settings_link( $links ) {
         array_unshift( $links, '<a href="' . esc_url( admin_url( 'admin.php?page=' . self::MENU ) ) . '">Settings</a>' );
         return $links;
+    }
+
+    /* ============================ PROFILES (1.37.6) ======================= */
+
+    /**
+     * The profile a per-profile screen (Appearance, Suggested Questions, Welcome &
+     * Alerts) works on: ?profile= or a posted profile when it exists, else the default.
+     * From here on that screen reads and writes that profile's copy.
+     */
+    public function screen_profile() {
+        $raw = isset( $_REQUEST['profile'] ) ? sanitize_key( wp_unslash( $_REQUEST['profile'] ) ) : '';
+        return SFAF_Chat_Profiles::use_profile( $raw );
+    }
+
+    /** A screen's address, keeping the profile in use when it isn't the default. */
+    public function page_url( $page, array $args = array() ) {
+        $args = array( 'page' => $page ) + $args;
+        if ( ! SFAF_Chat_Profiles::is_default() ) {
+            $args['profile'] = SFAF_Chat_Profiles::current_slug();
+        }
+        return add_query_arg( $args, admin_url( 'admin.php' ) );
+    }
+
+    /** The profile, as a hidden field in a form that saves. */
+    public function profile_field() {
+        echo '<input type="hidden" name="profile" value="' . esc_attr( SFAF_Chat_Profiles::current_slug() ) . '">';
+    }
+
+    /** "Profile: [Default]" above a per-profile screen, to switch which one it edits. */
+    public function profile_switcher( $page ) {
+        $all = SFAF_Chat_Profiles::all();
+        ?>
+        <form method="get" action="<?php echo esc_url( admin_url( 'admin.php' ) ); ?>" class="sfaf-chat-profile-switch">
+            <input type="hidden" name="page" value="<?php echo esc_attr( $page ); ?>">
+            <label for="sfaf-chat-profile">Profile:</label>
+            <select id="sfaf-chat-profile" name="profile" onchange="this.form.submit()">
+                <?php foreach ( $all as $slug => $p ) : ?>
+                    <option value="<?php echo esc_attr( $slug ); ?>" <?php selected( $slug, SFAF_Chat_Profiles::current_slug() ); ?>><?php echo esc_html( $p['name'] . ( SFAF_Chat_Profiles::DEFAULT_SLUG === $slug ? '' : ' (' . $slug . ')' ) ); ?></option>
+                <?php endforeach; ?>
+            </select>
+            <noscript><?php submit_button( 'Switch', 'secondary', '', false ); ?></noscript>
+            <span class="description"><?php echo 1 === count( $all ) ? 'Add profiles on the Profiles screen.' : 'Each profile has its own settings on this screen.'; ?></span>
+        </form>
+        <?php
     }
 
     public function gate() {
@@ -637,7 +689,7 @@ class SFAF_Chat_Admin {
         } elseif ( ! empty( $_GET['edit'] ) ) {
             $editing = SFAF_Chat_Pinned::get( sanitize_key( wp_unslash( $_GET['edit'] ) ) );
         }
-        $pin = is_array( $editing ) ? $editing : array( 'id' => '', 'label' => '', 'triggers' => '', 'exclude' => '', 'answer' => '', 'link_id' => '', 'order' => 10, 'enabled' => true );
+        $pin = is_array( $editing ) ? $editing : array( 'id' => '', 'label' => '', 'triggers' => '', 'exclude' => '', 'answer' => '', 'link_id' => '', 'order' => 10, 'enabled' => true, 'profiles' => array() );
 
         $tested = null;
         if ( isset( $_POST['test_question'] ) ) {
@@ -690,7 +742,7 @@ class SFAF_Chat_Admin {
                 <p>No pinned answers yet.</p>
             <?php else : ?>
                 <table class="widefat striped">
-                    <thead><tr><th>Order</th><th>Name</th><th>Triggers</th><th>Status</th><th><span class="screen-reader-text">Actions</span></th></tr></thead>
+                    <thead><tr><th>Order</th><th>Name</th><th>Triggers</th><th>Profiles</th><th>Status</th><th><span class="screen-reader-text">Actions</span></th></tr></thead>
                     <tbody>
                     <?php foreach ( $pins as $row ) :
                         $delete = wp_nonce_url(
@@ -701,6 +753,7 @@ class SFAF_Chat_Admin {
                             <td><?php echo (int) ( $row['order'] ?? 0 ); ?></td>
                             <td><?php echo esc_html( (string) $row['label'] ); ?></td>
                             <td><code class="sfaf-chat-triggers"><?php echo esc_html( (string) $row['triggers'] ); ?></code></td>
+                            <td><?php echo esc_html( array() === (array) ( $row['profiles'] ?? array() ) ? 'All profiles' : implode( ', ', array_map( 'strval', (array) $row['profiles'] ) ) ); ?></td>
                             <td><?php echo ! empty( $row['enabled'] ) ? 'On' : 'Off'; ?></td>
                             <td>
                                 <a href="<?php echo esc_url( admin_url( 'admin.php?page=' . self::PINS_PAGE . '&edit=' . rawurlencode( (string) $row['id'] ) ) ); ?>">Edit</a> |
@@ -756,6 +809,19 @@ class SFAF_Chat_Admin {
                     <tr>
                         <th scope="row">Status</th>
                         <td><label><input type="checkbox" name="enabled" value="1" <?php checked( ! empty( $pin['enabled'] ) ); ?>> On</label></td>
+                    </tr>
+                    <?php $pin_profiles = array_map( 'strval', (array) ( $pin['profiles'] ?? array() ) ); ?>
+                    <tr>
+                        <th scope="row">Profiles</th>
+                        <td><fieldset>
+                                <legend class="screen-reader-text">Profiles</legend>
+                                <label class="sfaf-chat-stack"><input type="radio" name="profiles_mode" value="all" <?php checked( array() === $pin_profiles ); ?>> All profiles</label>
+                                <label class="sfaf-chat-stack"><input type="radio" name="profiles_mode" value="some" <?php checked( array() !== $pin_profiles ); ?>> Only these:</label>
+                                <?php foreach ( SFAF_Chat_Profiles::all() as $slug => $prof ) : ?>
+                                    <label class="sfaf-chat-stack sfaf-chat-indent"><input type="checkbox" name="profiles[]" value="<?php echo esc_attr( $slug ); ?>" <?php checked( in_array( $slug, $pin_profiles, true ) ); ?>> <?php echo esc_html( $prof['name'] ); ?> <code><?php echo esc_html( $slug ); ?></code></label>
+                                <?php endforeach; ?>
+                            </fieldset>
+                            <p class="description">A pin is used only in the chats it is for. The test box above checks as the Default profile.</p></td>
                     </tr>
                 </table>
                 <?php submit_button( '' !== (string) $pin['id'] ? 'Save pin' : 'Add pin' ); ?>

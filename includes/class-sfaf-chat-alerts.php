@@ -40,6 +40,14 @@ if ( ! defined( 'ABSPATH' ) ) exit;
 class SFAF_Chat_Alerts {
 
     const OPTION          = 'sfaf_chat_alerts';
+
+    /**
+     * The option for the profile in use (1.37.6): OPTION itself for the default
+     * profile, OPTION__slug for another. See SFAF_Chat_Profiles.
+     */
+    public static function option() {
+        return SFAF_Chat_Profiles::option( self::OPTION );
+    }
     const MAX             = 30;
     const MAX_TEXT        = 280;
     const MAX_LINK_TEXT   = 80;
@@ -59,7 +67,7 @@ class SFAF_Chat_Alerts {
      *                 one-day rule by migrate(), never removed by the cleanup)
      */
     public static function all() {
-        $raw = get_option( self::OPTION, array() );
+        $raw = get_option( self::option(), array() );
         $out = array();
         foreach ( is_array( $raw ) ? $raw : array() as $id => $a ) {
             if ( ! is_array( $a ) ) {
@@ -148,7 +156,7 @@ class SFAF_Chat_Alerts {
             return new WP_Error( 'sfaf_chat_alert_link_text', 'Add the web address for the link text, or clear the link text.' );
         }
 
-        $raw = get_option( self::OPTION, array() );
+        $raw = get_option( self::option(), array() );
         $raw = is_array( $raw ) ? $raw : array();
 
         $id = (string) $id;
@@ -163,7 +171,7 @@ class SFAF_Chat_Alerts {
         }
 
         $raw[ $id ] = array( 'text' => $text, 'start' => $start, 'end' => $end, 'url' => $url, 'link_text' => '' === $url ? '' : $link_text );
-        update_option( self::OPTION, $raw, false );
+        update_option( self::option(), $raw, false );
         return $id;
     }
 
@@ -181,7 +189,7 @@ class SFAF_Chat_Alerts {
      * @return int How many changed.
      */
     public static function migrate() {
-        $raw = get_option( self::OPTION, array() );
+        $raw = get_option( self::option(), array() );
         if ( ! is_array( $raw ) ) {
             return 0;
         }
@@ -195,7 +203,7 @@ class SFAF_Chat_Alerts {
             $n++;
         }
         if ( $n > 0 ) {
-            update_option( self::OPTION, $raw, false );
+            update_option( self::option(), $raw, false );
         }
         return $n;
     }
@@ -218,18 +226,28 @@ class SFAF_Chat_Alerts {
     }
 
     public static function delete( $id ) {
-        $raw = get_option( self::OPTION, array() );
+        $raw = get_option( self::option(), array() );
         if ( ! is_array( $raw ) || ! isset( $raw[ (string) $id ] ) ) {
             return false;
         }
         unset( $raw[ (string) $id ] );
-        update_option( self::OPTION, $raw, false );
+        update_option( self::option(), $raw, false );
         return true;
     }
 
-    /** Daily: delete alerts that ended more than KEEP_ENDED_DAYS ago, never a kept one. */
+    /** Daily: every profile's alerts (1.37.6), each as prune_one() says. */
     public static function prune() {
-        $raw = get_option( self::OPTION, array() );
+        $was = SFAF_Chat_Profiles::current_slug();
+        foreach ( array_keys( SFAF_Chat_Profiles::all() ) as $slug ) {
+            SFAF_Chat_Profiles::use_profile( $slug );
+            self::prune_one();
+        }
+        SFAF_Chat_Profiles::use_profile( $was );
+    }
+
+    /** Delete alerts that ended more than KEEP_ENDED_DAYS ago, never a kept one. */
+    private static function prune_one() {
+        $raw = get_option( self::option(), array() );
         if ( ! is_array( $raw ) || array() === $raw ) {
             return;
         }
@@ -243,7 +261,7 @@ class SFAF_Chat_Alerts {
             }
         }
         if ( $changed ) {
-            update_option( self::OPTION, $raw, false );
+            update_option( self::option(), $raw, false );
         }
     }
 

@@ -295,8 +295,12 @@ class SFAF_Chat_Voice {
 
     /* ================================ TOKENS ============================== */
 
+    /**
+     * The signing secret. Another profile's has its slug in it (1.37.6), so a reply
+     * signed in one chat is never read aloud through another; the default's is as it was.
+     */
     private static function secret() {
-        return wp_salt( 'auth' ) . '|sfaf-chat-voice';
+        return wp_salt( 'auth' ) . '|sfaf-chat-voice' . ( SFAF_Chat_Profiles::is_default() ? '' : '|profile:' . SFAF_Chat_Profiles::current_slug() );
     }
 
     /**
@@ -311,7 +315,7 @@ class SFAF_Chat_Voice {
 
     /** The token an ask reply carries, or null while no key is set. */
     public static function token( $answer, array $buttons = array() ) {
-        if ( ! self::ready() ) {
+        if ( ! self::ready() || ! SFAF_Chat_Profiles::feature( 'read_aloud' ) ) {
             return null;
         }
         $exp = time() + self::TOKEN_HOURS * HOUR_IN_SECONDS;
@@ -533,6 +537,10 @@ class SFAF_Chat_Voice {
         };
         if ( ! self::ready() ) {
             return $no( 503, 'Not set up' );
+        }
+        // Read aloud switched off for this profile (1.37.6).
+        if ( ! SFAF_Chat_Profiles::feature( 'read_aloud' ) ) {
+            return $no( 403, 'Read aloud is off' );
         }
         $text = $body['text'] ?? null;
         if ( ! is_string( $text ) || '' === trim( $text ) || mb_strlen( $text ) > self::MAX_ANSWER_CHARS ) {

@@ -28,13 +28,20 @@ class SFAF_Chat_Widget {
         return rest_url( SFAF_Chat_Endpoint::REST_NAMESPACE . '/widget.js' );
     }
 
+    /**
+     * The ask route, for the profile in use (1.37.6): the default's has no profile in
+     * it, exactly as before; another's carries ?profile=, which the widget keeps on
+     * every route it calls.
+     */
     public static function ask_url() {
-        return rest_url( SFAF_Chat_Endpoint::REST_NAMESPACE . '/ask' );
+        $url = rest_url( SFAF_Chat_Endpoint::REST_NAMESPACE . '/ask' );
+        return SFAF_Chat_Profiles::is_default() ? $url : add_query_arg( 'profile', rawurlencode( SFAF_Chat_Profiles::current_slug() ), $url );
     }
 
-    /** What the widget needs from the plugin, wherever it runs. */
+    /** What the widget needs from the plugin, wherever it runs, for the profile in use. */
     private static function config() {
-        return array(
+        $p      = SFAF_Chat_Profiles::current();
+        $config = array(
             'proxy'    => self::ask_url(),
             'theme'    => SFAF_Chat_Appearance::theme(),
             'greeting' => SFAF_Chat_Settings::welcome(),
@@ -42,11 +49,21 @@ class SFAF_Chat_Widget {
             // address stays plain text. See SFAF_Chat_Link_Domains.
             'links'    => SFAF_Chat_Link_Domains::linkable_hosts(),
             // Read aloud can use Google's voices (1.27.0). Whether, never the key.
-            'voice'    => SFAF_Chat_Voice::ready(),
+            'voice'    => SFAF_Chat_Voice::ready() && ! empty( $p['read_aloud'] ),
         );
+        // A profile other than the default (1.37.6): its name, its look and what it
+        // offers. Left out for the default, which keeps its config exactly as it was.
+        if ( ! SFAF_Chat_Profiles::is_default() || SFAF_Chat_Appearance::brand() !== array( 'title' => SFAF_Chat_Appearance::DEFAULT_TITLE, 'logo' => '', 'icon' => 'bubble' )
+            || empty( $p['read_aloud'] ) || empty( $p['appointments'] ) ) {
+            $config['profile']      = SFAF_Chat_Profiles::current_slug();
+            $config['brand']        = SFAF_Chat_Appearance::brand();
+            $config['readAloud']    = ! empty( $p['read_aloud'] );
+            $config['appointments'] = ! empty( $p['appointments'] );
+        }
+        return $config;
     }
 
-    /** What the stable URL serves right now. */
+    /** What the stable URL serves right now, for the profile in use. */
     public static function script_body() {
         if ( ! SFAF_Chat_Settings::is_on() ) {
             return "/* SFAF Chat is switched off. */\n";
@@ -56,7 +73,9 @@ class SFAF_Chat_Widget {
         if ( false === $widget ) {
             return "/* SFAF Chat is unavailable. */\n";
         }
-        return 'window.sfafChatConfig=' . wp_json_encode( self::config() ) . ";\n" . self::appointments() . $widget;
+        // The appointment chooser only where the profile offers booking (1.37.6).
+        $appointments = SFAF_Chat_Profiles::feature( 'appointments' ) ? self::appointments() : '';
+        return 'window.sfafChatConfig=' . wp_json_encode( self::config() ) . ";\n" . $appointments . $widget;
     }
 
     /**

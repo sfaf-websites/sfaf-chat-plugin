@@ -36,9 +36,14 @@ foreach ( array(
     'sfaf_chat_voices',
     'sfaf_chat_key_status',
     'sfaf_chat_prompt_cache',   // 1.37.4: the explicit cache's name; Google drops it within the hour
+    'sfaf_chat_profiles',       // 1.37.6
 ) as $sfaf_chat_option ) {
     delete_option( $sfaf_chat_option );
 }
+
+// Each chat profile's own copies (1.37.6): option name, two underscores, the profile.
+$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE 'sfaf\\_chat\\_appearance\\_\\_%' OR option_name LIKE 'sfaf\\_chat\\_starters\\_\\_%' OR option_name LIKE 'sfaf\\_chat\\_alerts\\_\\_%' OR option_name LIKE 'sfaf\\_chat\\_prompt\\_cache\\_\\_%'" );
+$wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_%sfaf\\_chat\\_prompt\\_cache\\_%\\_\\_%'" );
 
 // Read aloud's ten-minute counts, which would expire by themselves anyway.
 $wpdb->query( "DELETE FROM {$wpdb->options} WHERE option_name LIKE '\\_transient\\_sfaf\\_chat\\_voice\\_r%' OR option_name LIKE '\\_transient\\_timeout\\_sfaf\\_chat\\_voice\\_r%'" );

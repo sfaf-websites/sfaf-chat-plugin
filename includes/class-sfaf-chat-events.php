@@ -141,12 +141,19 @@ class SFAF_Chat_Events {
      *   topics      the calendar labels the question matched ("World AIDS Day"), so
      *               the endpoint can find a page about the topic as a whole (1.32.0)
      */
-    public static function for_question( $question, array $user_turns = array() ) {
+    public static function for_question( $question, array $user_turns = array(), $categories = null ) {
         $none = array( 'events' => array(), 'candidates' => array(), 'calendar' => null, 'note' => '', 'organizers' => array(), 'eventish' => false );
         if ( ! self::available() ) {
             return $none;
         }
-        $out = self::find( $question, $user_turns );
+        // A profile's event categories (1.37.6): null for all. The cache stays whole;
+        // the events are narrowed after it is read, every time.
+        self::$only_cats = is_array( $categories ) ? array_map( 'intval', $categories ) : null;
+        try {
+            $out = self::find( $question, $user_turns );
+        } finally {
+            self::$only_cats = null;
+        }
         // Whether the message asks about events in its own words (1.37.0), so the
         // endpoint can hold the reply to what was shown: never a list intro with
         // nothing under it. A follow-up that names no event word ("what time does it
@@ -155,6 +162,21 @@ class SFAF_Chat_Events {
             ? (bool) $out['eventish']
             : self::is_eventish( SFAF_Chat_Core::tokenize( $question ) );
         return $out;
+    }
+
+    /** The calendar categories (uc_event_category term ids) this question may use, or null. */
+    private static $only_cats = null;
+
+    /** Events in the profile's categories (1.37.6), or all of them. */
+    private static function only( array $events ) {
+        if ( null === self::$only_cats ) {
+            return $events;
+        }
+        $want = self::$only_cats;
+        return array_values( array_filter( $events, function ( $e ) use ( $want ) {
+            $have = array_keys( (array) ( $e['terms']['uc_event_category'] ?? array() ) );
+            return array() !== array_intersect( array_map( 'intval', $have ), $want );
+        } ) );
     }
 
     private static function find( $question, array $user_turns ) {
@@ -168,7 +190,8 @@ class SFAF_Chat_Events {
             $tokens = array_values( array_diff( $tokens, $window['used'] ) );
         }
 
-        $all = self::upcoming();
+        $raw = self::upcoming();
+        $all = self::only( $raw );
         if ( array() === $all ) {
             return $eventish
                 ? array( 'events' => array(), 'candidates' => array(), 'calendar' => self::calendar_record(), 'note' => 'There are no upcoming events on the calendar right now. Say so plainly, and point to the events calendar.', 'eventish' => true, 'display' => 'none' )
@@ -183,7 +206,7 @@ class SFAF_Chat_Events {
          * title, by address as well as by name ("470 Castro" is Strut).
          */
         $place = $eventish ? self::place( $question ) : null;
-        $scan  = $all;   // what the calendar returned, for "did the scan cover the window?"
+        $scan  = $raw;   // what the calendar returned, for "did the scan cover the window?"
         if ( null !== $place ) {
             $tokens = array_values( array_diff( $tokens, self::PLACES[ $place ]['words'] ) );
             $all    = array_values( array_filter( $all, function ( $e ) use ( $place ) {
@@ -289,7 +312,7 @@ class SFAF_Chat_Events {
          * One event is its card. Counted from the calendar for the exact range.
          */
         if ( $general && null === $place && null !== $window ) {
-            $in    = self::in_range( $scan, $window['from'], $window['to'] );
+            $in    = self::only( self::in_range( $scan, $window['from'], $window['to'] ) );
             $total = count( $in );
             if ( 0 === $total ) {
                 return array(

@@ -384,25 +384,18 @@ class SFAF_Chat_Endpoint {
     /* ================================ ORIGINS ============================= */
 
     /**
-     * The sites the widget may run on. The site's own origin is included, which on
-     * production is resources.sfaf.org again and adds nothing; it is what lets a
-     * local test copy of WordPress talk to itself.
+     * The sites the widget may run on, for the profile in use (1.37.6: each profile has
+     * its own list; the default's is today's www.sfaf.org, sfaf.org and
+     * resources.sfaf.org). The site's own origin is always included, which on
+     * production is resources.sfaf.org again and adds nothing; it is what lets a local
+     * test copy of WordPress talk to itself. See SFAF_Chat_Profiles::allowed_origins().
      */
     public static function allowed_origins() {
-        $origins = array(
-            'https://www.sfaf.org',
-            'https://sfaf.org',
-            'https://resources.sfaf.org',
-        );
-        $home = wp_parse_url( home_url() );
-        if ( ! empty( $home['scheme'] ) && ! empty( $home['host'] ) ) {
-            $origins[] = $home['scheme'] . '://' . $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' );
-        }
-        return array_values( array_unique( $origins ) );
+        return SFAF_Chat_Profiles::allowed_origins();
     }
 
     public static function origin_allowed( $origin ) {
-        return in_array( (string) $origin, self::allowed_origins(), true );
+        return SFAF_Chat_Profiles::origin_allowed( $origin );
     }
 
     /**
@@ -420,6 +413,9 @@ class SFAF_Chat_Endpoint {
         if ( 0 !== strpos( $route, '/' . self::REST_NAMESPACE . '/' ) ) {
             return $served;
         }
+        // The profile the address names (1.37.6), so a preflight, which has no body and
+        // never reaches a handler, is judged by the same profile's sites as its call.
+        SFAF_Chat_Profiles::from_request( $request );
 
         header_remove( 'Access-Control-Allow-Origin' );
         header_remove( 'Access-Control-Allow-Credentials' );
@@ -477,6 +473,7 @@ class SFAF_Chat_Endpoint {
      * and no model is called.
      */
     public function starters( WP_REST_Request $request ) {
+        SFAF_Chat_Profiles::from_request( $request );   // 1.37.6: its settings, server-side
         if ( ! SFAF_Chat_Settings::is_on() ) {
             return $this->fail( 'The assistant is not available.', 403 );
         }
@@ -504,6 +501,7 @@ class SFAF_Chat_Endpoint {
      * through Postmark and keeps nothing. See SFAF_Chat_Contact.
      */
     public function contact( WP_REST_Request $request ) {
+        SFAF_Chat_Profiles::from_request( $request );   // 1.37.6: its settings, server-side
         if ( ! SFAF_Chat_Settings::is_on() ) {
             return $this->fail( 'The assistant is not available.', 403 );
         }
@@ -525,6 +523,7 @@ class SFAF_Chat_Endpoint {
      * the time and the conversation's category, and nothing about who.
      */
     public function track( WP_REST_Request $request ) {
+        SFAF_Chat_Profiles::from_request( $request );   // 1.37.6: its settings, server-side
         if ( ! SFAF_Chat_Settings::is_on() ) {
             return $this->fail( 'The assistant is not available.', 403 );
         }
@@ -550,6 +549,7 @@ class SFAF_Chat_Endpoint {
      * logged or kept. See SFAF_Chat_Voice.
      */
     public function speak( WP_REST_Request $request ) {
+        SFAF_Chat_Profiles::from_request( $request );   // 1.37.6: its settings, server-side
         if ( ! SFAF_Chat_Settings::is_on() ) {
             return $this->fail( 'The assistant is not available.', 403 );
         }
@@ -569,6 +569,11 @@ class SFAF_Chat_Endpoint {
     }
 
     public function ask( WP_REST_Request $request ) {
+
+        // The profile the widget's address names (1.37.6). Every setting is read for it
+        // here; nothing about it is taken from the browser but its name. Unknown: default.
+        SFAF_Chat_Profiles::from_request( $request );
+        $profile = SFAF_Chat_Profiles::current();
 
         // The switch. Off means refused for everybody, whatever the page does.
         if ( ! SFAF_Chat_Settings::is_on() ) {
@@ -680,8 +685,8 @@ class SFAF_Chat_Endpoint {
             return rtrim( strtolower( (string) preg_replace( '#^https?://#i', '', (string) $u ) ), '/' );
         };
 
-        // Tier 1: curated core, always sent in full.
-        $core = array_values( array_filter( $kb['entries'], function ( $e ) use ( $in_scope_source ) {
+        // Tier 1: curated core, always sent in full, in a profile that uses it (1.37.6).
+        $core = empty( $profile['use_kb'] ) ? array() : array_values( array_filter( $kb['entries'], function ( $e ) use ( $in_scope_source ) {
             return is_array( $e ) && isset( $e['id'] ) && $in_scope_source( $e );
         } ) );
         $core_urls = array();
@@ -704,9 +709,12 @@ class SFAF_Chat_Endpoint {
             $post_candidates  = array();
             $other_candidates = array();
             $jobs_boards      = array();
+            // A profile's sites and page addresses (1.37.6). None set: every page, as before.
+            $limited          = SFAF_Chat_Profiles::limits_pages( $profile );
             foreach ( $index['records'] as $r ) {
                 if ( ! is_array( $r ) || ! isset( $r['id'], $r['url'] ) || ! $in_scope_source( $r )
-                    || isset( $core_urls[ $url_key( $r['url'] ) ] ) ) {
+                    || isset( $core_urls[ $url_key( $r['url'] ) ] )
+                    || ( $limited && ! SFAF_Chat_Profiles::record_allowed( $r, $profile ) ) ) {
                     continue;
                 }
                 if ( preg_match( self::JOBS_BOARD_RE, (string) $r['url'] ) ) {
@@ -792,9 +800,11 @@ class SFAF_Chat_Endpoint {
         $candidates  = array();
         $calendar    = null;
         $events_note = '';
-        if ( self::EVENTS_ENABLED ) {
+        // A profile's events (1.37.6): all, some categories (array), or none (false).
+        $event_filter = SFAF_Chat_Profiles::event_filter( $profile );
+        if ( self::EVENTS_ENABLED && false !== $event_filter ) {
             try {
-                $live = SFAF_Chat_Events::for_question( $question, $user_turns );
+                $live = SFAF_Chat_Events::for_question( $question, $user_turns, $event_filter );
             } catch ( Throwable $e ) {
                 $live = array( 'events' => array(), 'candidates' => array(), 'calendar' => null, 'note' => '' );
             }
@@ -895,6 +905,9 @@ class SFAF_Chat_Endpoint {
             . self::special_instructions_block()
             . "\n\n## KNOWLEDGE BASE (curated)\n"
             . json_encode( array_map( $for_model, $core ), $enc )
+            // A profile's own knowledge and rules (1.37.6). Both '' for the default.
+            . SFAF_Chat_Profiles::knowledge_section( $profile )
+            . SFAF_Chat_Profiles::prompt_section( $profile )
             . self::contact_section();
 
         // What changes: today's date first, then the report categories, the pages and
@@ -1017,7 +1030,7 @@ class SFAF_Chat_Endpoint {
 
         // Closures from the calendar and staff alerts, when there is something current
         // or the visitor asks whether we're open. Empty otherwise, so it adds nothing.
-        $system_instruction .= SFAF_Chat_Closures::status_section( $question, SFAF_Chat_Alerts::active() );
+        $system_instruction .= SFAF_Chat_Closures::status_section( $question, SFAF_Chat_Alerts::active(), ! empty( $profile['closures'] ) );
         $dynamic             = (string) substr( $system_instruction, strlen( $stable ) );
 
         /* --------------------------- CALL GEMINI -------------------------- */
@@ -1269,6 +1282,30 @@ class SFAF_Chat_Endpoint {
             $answer = self::crisis_text( $answer, self::looks_spanish( $answer . ' ' . $question ) ? 'es' : 'en' );
         }
 
+        /*
+         * A QUESTION OUTSIDE THE PROFILE (1.37.6), for a profile that isn't on SFAF's
+         * standard rules. "Point to sfaf.org": a brief reply and a link to sfaf.org, the
+         * only link. "Only cover this program": a brief reply, no link. No answer from
+         * other content either way (the prompt's THIS CHAT section), and nothing else
+         * under it: no card, events, Donate or contact button. Never on a crisis or a
+         * personal health question, which keep their own replies in every profile.
+         */
+        $outside = 'standard' !== $profile['off_topic'] && null === $pin_id
+            && ( 'out_of_scope' === $flag || ( ! $answered_in_scope && null === $flag ) );
+        if ( $outside ) {
+            $flag           = 'out_of_scope';
+            $answered_in_scope = false;
+            $card           = null;
+            $link           = null;
+            $link_id        = null;
+            $harm_reduction = false;
+            // The server's words, never the model's: nothing from outside content.
+            $answer = SFAF_Chat_Profiles::off_topic_text( $profile, self::looks_spanish( $question ) ? 'es' : 'en' );
+            if ( 'point' === $profile['off_topic'] ) {
+                $link = array( 'label' => SFAF_Chat_Profiles::HOME_LABEL, 'url' => SFAF_Chat_Profiles::HOME_URL );
+            }
+        }
+
         if ( $harm_reduction ) {
             $answer = self::with_harm_reduction_line( $answer );
         }
@@ -1424,8 +1461,9 @@ class SFAF_Chat_Endpoint {
                 $link    = self::link_for( $record_map[ self::WAYS_TO_GIVE_ID ] );
             }
         }
-        if ( 'donate' === $topic && $answered_in_scope && null === $flag && ! $items ) {
-            $donate_url = (string) ( $record_map['donate']['url'] ?? self::DONATE_FALLBACK );
+        if ( 'donate' === $topic && $answered_in_scope && null === $flag && ! $items && ! empty( $profile['donate'] ) ) {
+            // The profile's own donate link (1.37.6), else the knowledge base's page.
+            $donate_url = '' !== $profile['donate_url'] ? $profile['donate_url'] : (string) ( $record_map['donate']['url'] ?? self::DONATE_FALLBACK );
             if ( ! preg_match( '#^https://#i', $donate_url ) ) {
                 $donate_url = self::DONATE_FALLBACK;
             }
@@ -1433,6 +1471,12 @@ class SFAF_Chat_Endpoint {
             if ( null !== $link && strtok( (string) $link['url'], '?' ) === strtok( $donate_url, '?' ) ) {
                 $link = null;
             }
+        }
+
+        // No booking in this profile (1.37.6): the link comes out of any reply, a pin's too,
+        // since the chooser isn't on the page to open.
+        if ( empty( $profile['appointments'] ) ) {
+            $answer = self::without_booking_link( $answer );
         }
 
         // "Contact our team": set up, and by OFFER_RULE; routed to the model's team.
@@ -1520,6 +1564,22 @@ class SFAF_Chat_Endpoint {
             // widget.js heardText() joins them (1.32.0); keep the two in step.
             'speech'   => SFAF_Chat_Voice::token( self::heard_text( $answer, $aloud ), SFAF_Chat_Voice::buttons( $link, $card, $donate, $contact ) ),
         ), 200 );
+    }
+
+    /**
+     * The reply without the booking link (1.37.6), for a profile with no appointment
+     * chooser: a line that was only the link goes, and one with other words keeps them.
+     */
+    public static function without_booking_link( $answer ) {
+        $lines = array();
+        foreach ( explode( "\n", (string) $answer ) as $line ) {
+            $t = preg_replace( '/\s*\[[^\]\n]{1,60}\]\(#sfaf-appointments\)\s*/', ' ', $line );
+            if ( $t !== $line && '' === trim( (string) preg_replace( '/[\p{P}\s]+/u', '', (string) $t ) ) ) {
+                continue;
+            }
+            $lines[] = $t === $line ? $line : rtrim( (string) preg_replace( array( '/ {2,}/', '/ +([.,;:!?])/' ), array( ' ', '$1' ), (string) $t ) );
+        }
+        return trim( (string) preg_replace( "/\n{3,}/", "\n\n", implode( "\n", $lines ) ) );
     }
 
     /** Worth another try? Overload and connection trouble, never a bad request. */
@@ -1680,7 +1740,7 @@ class SFAF_Chat_Endpoint {
         if ( ! SFAF_Chat_Contact::ready() ) {
             return '';
         }
-        $teams = SFAF_Chat_Contact::teams_for_model();
+        $teams = SFAF_Chat_Contact::teams_for_profile();   // the profile's routing (1.37.6)
         $out   = "\n\n## CONTACT FORM\n"
             . "We can take a message for a team right here in the chat. When the system shows the contact "
             . "button under your reply, the visitor leaves a name, an email and, if they like, a phone number "

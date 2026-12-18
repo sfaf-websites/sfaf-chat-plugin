@@ -28,19 +28,20 @@ class SFAF_Chat_Admin_Questions {
     public function save() {
         $this->admin->gate();
         check_admin_referer( self::SAVE_ACTION );
+        $this->admin->screen_profile();   // this profile's questions (1.37.6)
 
         $result = SFAF_Chat_Starters::from_input( wp_unslash( $_POST ) );
 
         if ( array() !== $result['errors'] ) {
             set_transient( self::DRAFT . get_current_user_id(), $result['config'], 5 * MINUTE_IN_SECONDS );
             $this->admin->stash_notice( array_merge( array( 'Nothing was saved. Please fix these:' ), $result['errors'] ), 'error' );
-            wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE . '&draft=1' ) );
+            wp_safe_redirect( $this->admin->page_url( self::PAGE, array( 'draft' => 1 ) ) );
             exit;
         }
 
         SFAF_Chat_Starters::save( $result['config'] );
         $this->admin->stash_notice( array( 'Suggested questions saved.' ), 'success' );
-        wp_safe_redirect( admin_url( 'admin.php?page=' . self::PAGE ) );
+        wp_safe_redirect( $this->admin->page_url( self::PAGE ) );
         exit;
     }
 
@@ -85,6 +86,7 @@ class SFAF_Chat_Admin_Questions {
 
     public function render() {
         $this->admin->gate();
+        $this->admin->screen_profile();
 
         $config = SFAF_Chat_Starters::config();
         if ( ! empty( $_GET['draft'] ) ) {
@@ -104,6 +106,7 @@ class SFAF_Chat_Admin_Questions {
         <div class="wrap sfaf-chat-admin">
             <h1>Suggested Questions</h1>
             <?php $this->admin->tabs( self::PAGE ); ?>
+            <?php $this->admin->profile_switcher( self::PAGE ); ?>
             <?php $this->admin->show_notice(); ?>
 
             <div class="sfaf-chat-explain">
@@ -141,6 +144,7 @@ class SFAF_Chat_Admin_Questions {
             <form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" id="sfaf-chat-starters" autocomplete="off">
                 <input type="hidden" name="action" value="<?php echo esc_attr( self::SAVE_ACTION ); ?>">
                 <?php wp_nonce_field( self::SAVE_ACTION ); ?>
+                <?php $this->admin->profile_field(); ?>
 
                 <h2>Default set</h2>
                 <div class="sfaf-chat-set">
